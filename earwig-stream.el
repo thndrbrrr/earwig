@@ -188,6 +188,7 @@ faintest sound would count as speech.  Also for
 (declare-function earwig--strip-wake-word "earwig-commands" (text))
 (declare-function earwig-find-commands "earwig-grammar" (text))
 (declare-function earwig--command-text "earwig-grammar" (text))
+(declare-function earwig--no-command "earwig-grammar" (text &optional buffer))
 (declare-function earwig--command-parts "earwig-grammar" (text))
 (declare-function earwig--strip-cancel-word "earwig-commands" (text))
 (declare-function earwig--recorder-filter "earwig" (proc output))
@@ -1275,7 +1276,7 @@ In BUFFER, by default where the dictation goes."
    ((earwig-find-commands command)
     (earwig--act-on-command command buffer))
    (t
-    (earwig--log-message "No voice command for \"%s\"" (earwig--command-text command)))))
+    (earwig--log-message "No voice command for \"%s\"" (earwig--no-command command buffer)))))
 
 ;;;; Inserting
 

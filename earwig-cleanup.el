@@ -72,6 +72,21 @@ WRONG.  Saved with Customize, in `custom-file' if there is one."
   :type '(alist :key-type (string :tag "Wrong") :value-type (string :tag "Right"))
   :group 'earwig)
 
+(defcustom earwig-corrections-commands-learned nil
+  "Corrections for voice commands made with \"fix command\".
+Each is (WRONG RIGHT COMMAND): WRONG is replaced by RIGHT, matched like
+`earwig-corrections-commands' and, as those, only when the command as
+said reads as none.  COMMAND is the name of the rule it's for, and then
+it applies only if the command then reads as that one; nil is for all
+commands, as `earwig-corrections-commands' are, winning over those for
+the same WRONG.  Saved with Customize, in `custom-file' if there is one;
+see `earwig-fix-command'."
+  :type '(repeat (list (string :tag "Wrong") (string :tag "Right")
+                       (choice :tag "For"
+                               (const :tag "All commands" nil)
+                               (symbol :tag "Command"))))
+  :group 'earwig)
+
 (defcustom earwig-keep-capitalized '("I" "I'm" "I've" "I'll" "I'd")
   "Words that keep their capital when dictated mid-sentence.
 The right-hand sides of `earwig-corrections' and
@@ -117,10 +132,12 @@ The right-hand sides of `earwig-corrections' and
   "Return the corrections to apply, as (WRONG . RIGHT), longest WRONG first.
 Those of `earwig-corrections', with `earwig-corrections-learned' winning
 for the same WRONG; with COMMANDS, those of `earwig-corrections-commands'
-instead."
+instead, with the ones of `earwig-corrections-commands-learned' for all
+commands winning."
   (let (pairs)
     (dolist (pair (if commands
-                      earwig-corrections-commands
+                      (append earwig-corrections-commands
+                              (earwig--learned-command-corrections nil))
                     (append earwig-corrections earwig-corrections-learned)))
       (setf (alist-get (string-join (split-string (car pair)) " ") pairs
                        nil nil #'string-equal-ignore-case)
@@ -203,6 +220,45 @@ Returns nil without saving if that's already the correction for WRONG."
                            earwig-corrections-learned)
                (list (cons wrong right))))
       t)))
+
+(defun earwig--learned-command-corrections (scoped)
+  "Return `earwig-corrections-commands-learned' as (WRONG . RIGHT).
+Those for all commands; with SCOPED, those for one, as (WRONG RIGHT
+COMMAND), longest WRONG first."
+  (if scoped
+      (sort (seq-filter #'caddr earwig-corrections-commands-learned)
+            (lambda (a b) (> (length (car a)) (length (car b)))))
+    (mapcar (lambda (entry) (cons (car entry) (cadr entry)))
+            (seq-remove #'caddr earwig-corrections-commands-learned))))
+
+(defun earwig-command-readings (text)
+  "Return the texts to read the voice command TEXT as, in turn.
+Each is (TEXT . COMMANDS): TEXT as said, then with
+`earwig-corrections-commands' applied (and the learned ones for all
+commands), then with the learned ones for one command too.  COMMANDS
+are the rules the text must then read as, as those are for; nil for
+the others.  The learned ones for one command apply all together, then
+one at a time."
+  (let* ((corrected (earwig-apply-corrections text t))
+         (scoped (seq-filter (lambda (entry)
+                               (let ((case-fold-search t))
+                                 (string-match-p (earwig--correction-regexp (car entry))
+                                                 corrected)))
+                             (earwig--learned-command-corrections t)))
+         (apply (lambda (entries)
+                  (let ((result corrected))
+                    (dolist (entry entries)
+                      (setq result (earwig--apply-correction
+                                    (cons (car entry) (cadr entry)) result)))
+                    (cons result (delete-dups (mapcar #'caddr entries))))))
+         (readings (list (list text) (list corrected))))
+    (when scoped
+      (setq readings (append readings (list (funcall apply scoped))))
+      (when (cdr scoped)
+        (setq readings (append readings
+                               (mapcar (lambda (entry) (funcall apply (list entry)))
+                                       scoped)))))
+    (seq-uniq readings (lambda (a b) (equal (car a) (car b))))))
 
 ;;;###autoload
 (defun earwig-correct (beg end correction &optional everywhere)

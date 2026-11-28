@@ -54,6 +54,8 @@
 (require 'earwig-structure)
 (require 'earwig-move)
 (require 'earwig-org)
+(require 'earwig-choose)
+(require 'earwig-fix)
 
 ;; Packages the commands use are only loaded when a command needs them
 (declare-function consult-buffer "consult" (&optional sources))
@@ -495,7 +497,9 @@ start over each time, and undo the undo before."
     earwig-say-top earwig-say-bottom earwig-say-goto-heading earwig-say-scroll
     earwig-say-other-window earwig-say-search earwig-say-run-command
     earwig-say-schedule earwig-say-mark-done earwig-say-toggle-todo earwig-say-agenda
-    earwig-say-switch-buffer earwig-say-help)
+    earwig-say-switch-buffer earwig-say-fix-command earwig-say-fix-command-as
+    earwig-say-choose earwig-say-choose-all earwig-say-choose-clear earwig-say-choose-done
+    earwig-say-choose-close earwig-say-help)
   "Earwig's commands in the order \"what can I say\" lists them; others follow.")
 
 (defun earwig--help-rows (rows)

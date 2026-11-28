@@ -253,7 +253,7 @@ First we plan it.
 | okay, continue last sentence             | adding to the sentence before, before its period; "continue" anywhere starts dictation too |
 | okay, new item under the item with eggs   | a sub-item somewhere else, dictated next                          |
 
-A word that's misheard again and again: put the cursor after it, press Cmd-e and type the right one. Earwig remembers it from then on (see [corrections](docs/manual.md#corrections)).
+A word that's misheard again and again: put the cursor after it, press Cmd-e and type the right one. Earwig remembers it from then on (see [corrections](docs/manual.md#corrections)). A command that's misheard ("No voice command for …"): say "fix command", choose what you meant ("choose 1"), and Earwig learns it, your own commands too (see [fixing a misheard command](docs/manual.md#fixing-a-misheard-command)).
 
 ## Configuration
 

@@ -26,6 +26,8 @@ Earwig is made for writing structured text, prose and notes in Org and Markdown 
   - [Moving and other editing](#moving-and-other-editing)
   - [Continuing somewhere else](#continuing-somewhere-else)
   - [Emacs and Org commands](#emacs-and-org-commands)
+  - [Choosing from a list](#choosing-from-a-list)
+  - [Fixing a misheard command](#fixing-a-misheard-command)
 - [Dictation](#dictation)
   - [Cleanup](#cleanup)
   - [Spoken punctuation](#spoken-punctuation)
@@ -475,6 +477,37 @@ With the cursor in the second of `One. Tw|o. Three.`:
 
 "search", "switch to buffer" and "go to heading" use consult when it's installed; without it, isearch, `switch-to-buffer` and `imenu`.
 
+### Choosing from a list
+
+Some commands, as "fix command", open a numbered list at the bottom of the frame to choose from. While it's open:
+
+| Say                                      | Does                                                           |
+|------------------------------------------|----------------------------------------------------------------|
+| choose N, number N                       | chooses it: "choose 2", "number two"                           |
+| choose N and N ...                       | where several can be chosen, marks them, or unmarks marked ones: "choose 1, 3 and 4" |
+| choose all                               | marks all                                                      |
+| clear selection, clear choices, choose none | unmarks all                                                 |
+| done, done choosing                      | takes the marked ones                                          |
+| close choices                            | closes it, choosing nothing                                    |
+
+"to", "too" and "for" are heard as 2, 2 and 4 there. Outside dictation the list's window is selected, so keys work too: a digit chooses (or marks) its item, RET the one at point (or takes the marked ones), SPC or m marks the one at point, a marks all, c unmarks all, q closes, and a click chooses or marks. While dictating it isn't selected, so dictation keeps going where it was; give the commands after "okay" or the wake word.
+
+Code of your own can use it too: `(earwig-choose TITLE ITEMS ACTION)` shows ITEMS, strings or `(LABEL . VALUE)`, and calls ACTION with the chosen value, in the buffer and window it was called from; with `:multiple t`, with the list of marked values. It returns at once, so it suits voice commands, which shouldn't wait in a prompt.
+
+### Fixing a misheard command
+
+When a command is misheard as something that reads as none, "No voice command for "sell it last sentence"", say "fix command" (or "fix that command", "learn command correction"), or `M-x earwig-fix-command`:
+
+1. A list opens of the commands it may have meant, closest first, as "select last sentence", with the last item "Type it…" to type the one you meant instead. Say "choose 1".
+2. The words that differ are what to learn, "sell it" → "select". Choose whether for that command only, for all commands, or not at all, just running it.
+3. The command runs.
+
+For that command only, a correction applies only if the command then reads as that one, so it can't make another command read wrong; for all, as `earwig-corrections-commands` do. Either way, only when what's said reads as no command, and never in dictation. They're kept in `earwig-corrections-commands-learned`, saved by Customize, where you can change or remove them; it works the same for commands of your own, without changing their patterns.
+
+To fix one that hasn't failed yet, say it after "fix command", as it's misheard: "fix command sell it last sentence". `M-x earwig-fix-command` asks for it, starting from the last that read as none, so you can type it too.
+
+Only the command's own words are learned, as "go to" in "go to line N" and the targets' words, as "sentence" or "last": not the free text it takes, as the number in "go to line forty" or the name in "find note Kat". For those, Earwig says so: correct them with Cmd-e, so they're right in dictation too. A command misheard as another command, which runs, can't be fixed this way: say "undo", and add an alternative to its pattern or to `earwig-corrections-commands`.
+
 ## Dictation
 
 ### Cleanup
@@ -540,7 +573,7 @@ Command corrections apply only when the command as said matches none, so "find n
                   (punct ":" "colonel" "Colin"))))
 ```
 
-For a word misheard in a command of your own, an alternative in its pattern is better still, as Earwig's own "mark done" accepts "dunn": `("mark" (| "done" "dunn"))`.
+"fix command" learns command corrections as you go, for one command or for all, see [Fixing a misheard command](#fixing-a-misheard-command). For a word misheard in a command of your own, an alternative in its pattern works too, as Earwig's own "mark done" accepts "dunn": `("mark" (| "done" "dunn"))`.
 
 To see which words are misheard again and again, turn on [the log](#the-log): it has each transcription, as Orukeet wrote it and as Earwig made of it.
 
@@ -631,6 +664,7 @@ Helpers:
 - `earwig-parse-number` returns the number a spoken text says, in digits or words: "42", "forty-two", "one hundred and five", "a thousand", "1,000", "2 million". Numbers said one after another make one of all their digits, so "one one" is 11, "nineteen eighty-four" 1984 and "five twenty" 520, and a decimal after "point" or "decimal" ("two point five", "2.5") gives a float. Anything else signals an error that says what it couldn't read, `Can't parse number "five hundred hundred": "hundred" after "hundred"`. With a second argument, a decimal fails too ("Not a whole number"); with a third, it returns nil instead of failing.
 - `earwig-raw-command` is the command as transcribed while it runs, with its punctuation, for passing on what was said.
 - `earwig-part-range` returns `(BEG . END)` of an `earwig-part`, or of a part named in words, as in `(earwig-part-range "last two sentences")` or `(earwig-part-range "the section with budget")`; nil for the selection. It returns nil for anything else, such as words to look for, and signals a `user-error` if the part isn't there.
+- `earwig-choose` shows a list to choose from, by voice or key, and calls back with what's chosen, see [Choosing from a list](#choosing-from-a-list).
 - `earwig-defcommand` is how Earwig defines its own commands: a `phony-defun` that also takes `:help` for "what can I say", `:check`, a form that says whether the command can act on the buffer as it is, to choose between readings, and `:go t` for commands "go back" returns from.
 
 ### Examples
@@ -757,6 +791,8 @@ Run `M-x earwig-check-setup` first. Beyond what it finds:
 - `earwig-move.el`: moving, copying and wrapping text, making room for new headings and items, links, focus
 - `earwig-structure.el`: headings and lists, as commands and in dictation, and joining sentences
 - `earwig-org.el`: Org TODOs, scheduling and the agenda, as commands
+- `earwig-choose.el`: choosing from a list, by voice or key, `earwig-choose`
+- `earwig-fix.el`: "fix command", learning what a misheard command meant
 - `earwig-stream.el`: streaming dictation and provisional text
 - `earwig-hold.el`: tap versus hold, and push-to-talk
 - `earwig-check.el`: `M-x earwig-check-setup`

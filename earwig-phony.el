@@ -314,6 +314,45 @@ Stands for `phony-interface-provider'."
       (setq rule (phony--interface-resolved-provider rule)))
     (and rule (phony--rule-name rule))))
 
+(defun earwig--phony-rule-phrases (name grammar)
+  "Return the words the rule NAME of GRAMMAR can be said with, as strings.
+Its literals and those of the rules it's made of, and their
+dictionaries' keys: the words of a command that aren't free text.
+
+Has no counterpart in Phony's API."
+  (let ((seen (make-hash-table :test #'eq))
+        phrases)
+    (cl-labels
+        ((rule (name)
+           (unless (gethash name seen)
+             (puthash name t seen)
+             (let ((rule (phony--get-rule name grammar)))
+               (cond
+                ((null rule))
+                ((phony--dictionary-p rule)
+                 (dolist (entry (phony--dictionary-mapping rule))
+                   (when (stringp (car entry))
+                     (push (car entry) phrases))))
+                ((phony--procedure-rule-p rule)
+                 (walk (phony--procedure-rule-pattern rule)))
+                ((phony--open-rule-p rule)
+                 (dolist (reference (phony--open-rule-alternatives rule))
+                   (rule (phony--rule-reference-name reference))))
+                ((phony--interface-rule-p rule)
+                 (when-let* ((provider (earwig--phony-interface-provider name grammar)))
+                   (rule provider)))))))
+         (walk (pattern)
+           (pcase pattern
+             ((cl-struct phony-pattern--literal string) (push string phrases))
+             ((cl-struct phony-pattern--rule) (rule (phony-pattern--rule-name pattern)))
+             ((cl-struct phony-pattern--argument (pattern sub)) (walk sub))
+             ((cl-struct phony-pattern--sequence patterns) (mapc #'walk patterns))
+             ((cl-struct phony-pattern--alternative patterns) (mapc #'walk patterns))
+             ((cl-struct phony-pattern--optional (pattern sub)) (walk sub))
+             ((cl-struct phony-pattern--repeat (pattern sub)) (walk sub)))))
+      (rule name))
+    (delete-dups phrases)))
+
 (eval-and-compile
   (defun earwig--phony-pattern-arguments (pattern)
     "Return the names of the arguments PATTERN binds, in order.

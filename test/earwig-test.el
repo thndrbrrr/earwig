@@ -59,6 +59,7 @@ Learned ones are saved to a temporary `custom-file'."
   `(let* ((earwig-corrections ,corrections)
           (earwig-corrections-commands nil)
           (earwig-corrections-learned nil)
+          (earwig-corrections-commands-learned nil)
           (custom-file (make-temp-file "earwig-test-" nil ".el"))
           ;; Customize saves nothing under emacs -Q otherwise
           (user-init-file custom-file))
@@ -114,6 +115,133 @@ Learned ones are saved to a temporary `custom-file'."
       (should (equal (earwig-test-buffer "|" #'fundamental-mode
                        (insert (earwig--process-text "Kut said hi." (current-buffer) (point))))
                      "Kut said hi.")))))
+
+;;;; Choosing from a list
+
+(ert-deftest earwig-test-choose-numbers ()
+  (should (equal (earwig--choose-parse-numbers '("2")) '(2)))
+  (should (equal (earwig--choose-parse-numbers '("1" "3" "and" "5")) '(1 3 5)))
+  (should (equal (earwig--choose-parse-numbers '("one" "and" "three")) '(1 3)))
+  (should (equal (earwig--choose-parse-numbers '("twenty" "one" "four")) '(21 4)))
+  (should (equal (earwig--choose-parse-numbers '("to")) '(2)))
+  (should-error (earwig--choose-parse-numbers '("lots")) :type 'user-error))
+
+(ert-deftest earwig-test-choose ()
+  (let ((inhibit-message t)
+        chosen)
+    (with-temp-buffer
+      (let ((origin (current-buffer)))
+        ;; One
+        (earwig-choose "Pick" '("apple" ("Banana" . banana) "cherry")
+                       (lambda (value) (setq chosen (list value (current-buffer)))))
+        (should (earwig-choose-open-p))
+        (should-not (earwig-choose-open-p t))
+        (with-current-buffer earwig--choose-buffer
+          (should (string-match-p "^  2  Banana$" (buffer-string))))
+        (should-error (earwig-choose-numbers '(4)) :type 'user-error)
+        (should-error (earwig-choose-numbers '(1 2)) :type 'user-error)
+        (earwig-run-command "number two")
+        (should (equal chosen (list 'banana origin)))
+        (should-not (earwig-choose-open-p))
+        (should-not (get-buffer earwig--choose-buffer))
+        ;; Several
+        (setq chosen nil)
+        (set-buffer origin)
+        (earwig-choose "Pick" '("apple" "banana" "cherry") (lambda (values) (setq chosen values))
+                       :multiple t)
+        (earwig-run-command "choose 3 and 1")
+        (should (equal (earwig--choice-marked earwig--choice) '(1 3)))
+        (with-current-buffer earwig--choose-buffer
+          (should (string-match-p "^  1 \\[x\\] apple$" (buffer-string)))
+          (should (string-match-p "^  2 \\[ \\] banana$" (buffer-string))))
+        (earwig-run-command "choose one")
+        (should (equal (earwig--choice-marked earwig--choice) '(3)))
+        (earwig-run-command "clear selection")
+        (should-not (earwig--choice-marked earwig--choice))
+        (should-error (earwig-choose-done) :type 'user-error)
+        (earwig-run-command "choose all")
+        (earwig-run-command "done")
+        (should (equal chosen '("apple" "banana" "cherry")))
+        ;; Closed, nothing's chosen
+        (setq chosen 'none)
+        (set-buffer origin)
+        (earwig-choose "Pick" '("apple") (lambda (value) (setq chosen value)))
+        (earwig-run-command "close choices")
+        (should (eq chosen 'none))
+        (should-not (earwig-choose-open-p))
+        (should-error (earwig-choose-numbers '(1)) :type 'user-error)))))
+
+;;;; Fixing a misheard command
+
+(ert-deftest earwig-test-fix-guesses ()
+  (let ((guesses (earwig--fix-guesses "sell it last sentence")))
+    (should (equal (car guesses) '("select last sentence" . earwig-say-edit)))
+    (should-not (seq-find (lambda (guess) (get (cdr guess) 'earwig-fix-skip)) guesses)))
+  (should (equal (car (earwig--fix-guesses "guru line 5")) '("go to line 5" . earwig-say-goto-line))))
+
+(ert-deftest earwig-test-fix-pairs ()
+  (let ((pairs (lambda (heard meant)
+                 (earwig--fix-pairs (split-string heard) (split-string meant)
+                                    (earwig--fix-filled (earwig--reading meant t))))))
+    (should (equal (funcall pairs "sell it last sentence" "select last sentence")
+                   '((("sell it" . "select")))))
+    ;; Numbers are free text
+    (should (equal (funcall pairs "go too line 40" "go to line 40") '((("too" . "to")))))
+    (should (equal (funcall pairs "go to line forty" "go to line 40") '(nil ("forty" . "40"))))
+    ;; A word left out takes the next one along
+    (should (equal (funcall pairs "to line 3" "go to line 3") '((("to" . "go to")))))
+    (earwig-test-with-rules (earwig-test-find-note)
+      (phony-defun earwig-test-find-note ("find note" (name earwig-text))
+        (ignore name))
+      (should (equal (funcall pairs "find nose kat" "find note cat")
+                     '((("nose" . "note")) ("kat" . "cat")))))))
+
+(ert-deftest earwig-test-command-corrections-learned ()
+  (earwig-test-corrections nil
+    ;; For one command, only where it then reads as that one
+    (setq earwig-corrections-commands-learned '(("zap" "go to" earwig-say-goto-line)))
+    (should (equal (earwig-find-command "zap line 3") '(earwig-say-goto-line 3)))
+    (setq earwig-corrections-commands-learned '(("zap" "go to" earwig-say-edit)))
+    (should-not (earwig-find-command "zap line 3"))
+    ;; For all commands
+    (setq earwig-corrections-commands-learned '(("zap" "go to" nil)))
+    (should (equal (earwig-find-command "zap line 3") '(earwig-say-goto-line 3)))
+    ;; Not in dictation
+    (should (equal (earwig-apply-corrections "zap") "zap"))))
+
+(ert-deftest earwig-test-fix-command ()
+  (earwig-test-corrections nil
+    (let ((inhibit-message t)
+          (sentence-end-double-space nil)
+          (transient-mark-mode t))
+      (earwig-test-buffer "One. Two three.|" #'text-mode
+        (set-window-buffer (selected-window) (current-buffer))
+        (earwig-run-command "sell it last sentence")
+        (should (equal (car earwig--unread-command) "sell it last sentence"))
+        ;; "fix command" takes the last one that read as none
+        (earwig-run-command "fix command")
+        (should (string-match-p "sell it last sentence"
+                                (earwig--choice-title earwig--choice)))
+        (should (equal (cdar (earwig--choice-items earwig--choice)) "select last sentence"))
+        (earwig-run-command "choose 1")
+        (should (string-match-p "\"sell it\" → \"select\""
+                                (earwig--choice-title earwig--choice)))
+        (should (equal (mapcar #'cdr (earwig--choice-items earwig--choice))
+                       '(earwig-say-edit all run)))
+        (earwig-run-command "choose 1")
+        (should (equal earwig-corrections-commands-learned
+                       '(("sell it" "select" earwig-say-edit))))
+        ;; It ran
+        (should (use-region-p))
+        (should (equal (buffer-substring (region-beginning) (region-end)) "Two three."))
+        (should-not earwig--unread-command)
+        (should (equal (car (earwig-find-command "sell it last sentence")) 'earwig-say-edit))
+        ;; Said after it, without one failing first
+        (should (equal (earwig-find-command "fix command go too top")
+                       '(earwig-say-fix-command-as "go too top")))
+        ;; Not one that reads
+        (should-error (earwig-fix-command "go to top") :type 'user-error)
+        (earwig-choose-close t)))))
 
 (ert-deftest earwig-test-spoken-format ()
   (let ((format (lambda (text) (substring-no-properties (earwig-apply-format text)))))

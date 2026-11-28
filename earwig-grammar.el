@@ -66,7 +66,7 @@
 (require 'phony)
 (require 'earwig-phony)
 
-(declare-function earwig-apply-corrections "earwig-cleanup" (text &optional commands))
+(declare-function earwig-command-readings "earwig-cleanup" (text))
 (declare-function earwig-parse-number "earwig-commands" (text &optional whole noerror))
 (declare-function earwig--ranges "earwig-edit" (target))
 
@@ -802,16 +802,22 @@ Dots inside words, as in \"init.el\", stay."
 (defun earwig--reading (text &optional static)
   "Return (TOKENS TABLE BEST READ) for the voice commands TEXT, or nil.
 Nil if it doesn't read.  TEXT is read as said, then with
-`earwig-corrections-commands' applied; READ is the one that reads.
-STATIC is for `earwig--plan'."
+`earwig-corrections-commands' applied, then with the learned ones,
+see `earwig-command-readings'; READ is the one that reads.  STATIC is
+for `earwig--plan'."
   (earwig--sync-chain-words)
   (let ((grammar (earwig--grammar)))
-    (cl-some (lambda (text)
+    (cl-some (pcase-lambda (`(,text . ,rules))
                (let* ((tokens (earwig--tokens text))
                       (table (and tokens (earwig--candidates tokens grammar)))
                       (best (and tokens (earwig--plan tokens table static))))
-                 (and best (aref best 0) (list tokens table best text))))
-             (delete-dups (list text (earwig-apply-corrections text t))))))
+                 (and best (aref best 0)
+                      ;; Learned for one command, it must read as that
+                      (or (null rules)
+                          (cl-subsetp rules (mapcar #'earwig--candidate-rule
+                                                    (earwig--path table best 0))))
+                      (list tokens table best text))))
+             (earwig-command-readings text))))
 
 (defun earwig--raw (text tokens candidate)
   "Return the part of TEXT, read as TOKENS, that CANDIDATE was read from."
@@ -873,6 +879,18 @@ point was; not for \"next one\" after \"select WORDS\"."
       (when from
         (set-marker from nil)))))
 
+(defvar earwig--unread-command nil
+  "The last voice command that read as none, as (TEXT . BUFFER).
+TEXT is what didn't read, with single spaces; BUFFER is where it was
+said.  For \"fix command\", see `earwig-fix-command'.")
+
+(defun earwig--no-command (text &optional buffer)
+  "Remember TEXT, a voice command that reads as none, said in BUFFER.
+Return TEXT as a command, see `earwig--command-text', to say so with."
+  (let ((text (earwig--command-text text)))
+    (setq earwig--unread-command (cons text (or buffer (current-buffer))))
+    text))
+
 (defun earwig-run-command (text)
   "Run the voice commands TEXT reads as, or say that it reads as none.
 Each is chosen when it's its turn, against the buffer as it is then,
@@ -880,7 +898,7 @@ see the commentary.  They run in turn, each its own undo step, and stop
 at one that fails.  One that selects another buffer, as \"other window\"
 does, leaves the rest to run there."
   (pcase (earwig--reading text)
-    ('nil (message "No voice command for \"%s\"" (earwig--command-text text)))
+    ('nil (message "No voice command for \"%s\"" (earwig--no-command text)))
     (`(,tokens ,table ,best ,read)
      (let* ((total (cl-count-if-not #'earwig--candidate-separator
                                     (earwig--path table best 0)))
@@ -898,7 +916,7 @@ does, leaves the rest to run there."
            (if (null candidate)
                (progn
                  (message "No voice command for \"%s\""
-                          (mapconcat #'car (nthcdr pos tokens) " "))
+                          (earwig--no-command (mapconcat #'car (nthcdr pos tokens) " ")))
                  (setq pos n))
              (setq pos (earwig--candidate-end candidate))
              (unless (earwig--candidate-separator candidate)

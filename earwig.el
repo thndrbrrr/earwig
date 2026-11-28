@@ -894,14 +894,19 @@ See `earwig-log'."
 (defun earwig--log-command-corrections (command)
   "Log the `earwig-corrections-commands' that change COMMAND, if any.
 And whether they were needed: they're used only if COMMAND doesn't read
-as said."
-  (let ((corrected (earwig-apply-corrections command t)))
+as said.  And those of `earwig-corrections-commands-learned' for one
+command, if it reads only with them."
+  (let ((corrected (earwig-apply-corrections command t))
+        (read (nth 3 (earwig--reading command))))
     (unless (string= corrected command)
       (earwig--log-clean command t)
       (earwig--log "cleanup" "the command corrections %s"
-                   (if (equal (nth 3 (earwig--reading command)) corrected)
+                   (if (equal read corrected)
                        "are used, as it reads only with them"
-                     "aren't needed, as it reads as said")))))
+                     "aren't needed, as it reads as said")))
+    (when (and read (not (member read (list command corrected))))
+      (earwig--log "cleanup" "learned command corrections: %S → %S"
+                   (earwig--command-text command) (earwig--command-text read)))))
 
 (defun earwig--process-text-1 (text target pos)
   "Do the work of `earwig--process-text' for TEXT, TARGET and POS.
