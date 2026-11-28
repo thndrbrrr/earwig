@@ -861,6 +861,37 @@ Returns TEXT without text properties."
           (setq text (concat text " ")))
         (substring-no-properties text)))))
 
+(defun earwig-fit-after (formatted fitted buffer pos)
+  "Fit what follows POS in BUFFER to the dictation FITTED going in there.
+FITTED is from `earwig-fit-to-context', FORMATTED what it was before.
+Right before a period that ends a sentence, a question or exclamation
+mark FORMATTED ends with takes the period's place: \"Is it two?\" for
+\"or is it?\" dictated after \"Is it two\".  At the start of a sentence,
+dictation that doesn't end one, as \"Honestly,\", leaves the word after
+it without its capital, as `earwig--keep-capital-p' allows.  Returns
+FITTED, with that mark at its end."
+  (with-current-buffer buffer
+    (save-excursion
+      (goto-char pos)
+      (let ((case-fold-search nil))
+        (cond
+         ((and (eq (char-after) ?.)
+               (string-match "[?!]+\\'" formatted)
+               (not (string-match-p "[.?!]\\'" fitted)))
+          (let ((mark (match-string 0 formatted)))
+            (delete-char 1)
+            (concat fitted mark)))
+         ((and (string-match-p "[[:alnum:]]" fitted)
+               (not (string-match-p "[.?!…:\n][ \t]*\\'" fitted))
+               (earwig--sentence-start-p pos)
+               (looking-at "[ \t]*\\([[:upper:]][[:alnum:]']*\\)")
+               (not (save-match-data (earwig--keep-capital-p (match-string 1)))))
+          (goto-char (match-beginning 1))
+          (insert (downcase (char-after)))
+          (delete-char 1)
+          fitted)
+         (t fitted))))))
+
 (defun earwig-heard-words-p (text)
   "Non-nil if the transcription TEXT has a letter or digit in it.
 Speech models can write a dash or a dot for silence; spoken punctuation

@@ -8,6 +8,7 @@
   - `earwig-stream-pause` is now `earwig-dictation-pause`.
   - `earwig-command-auto-stop` is now `earwig-command-pause`. Set to nil, it stopped commands only with their key: that's `(setopt earwig-command-key-stops-at-pause nil)` now.
   - `earwig-command-auto-stop-incomplete` is now `earwig-unfinished-command-pause`.
+- **"add to TARGET" dictates now:** it goes where "go into TARGET" goes, as before, and starts dictation there, as "continue TARGET" does. "go into" only moves.
 - **One log:** `earwig-log-transcriptions` and `earwig-log-commands` are gone; set `earwig-log` instead, and `M-x earwig-show-log` shows it. Transcriptions and commands are logged to *earwig-log* now, not *Messages*.
 
 ### New
@@ -16,9 +17,13 @@
 - **No pause before a command while dictating, with Pincer (experimental).** With `earwig-listen-mode` and `pincer` as `earwig-recorder`, the wake word cuts the dictation where you said it and starts a command, even in the same breath. The wake words are `earwig-wake-words` then, and must be the words of Pincer's model. See [Commands after a wake word](docs/manual.md#commands-after-a-wake-word-experimental), with `earwig-wake-word-keeps-provisional-text` and `earwig-repeated-wake-word`.
 
 - **A log of what Earwig hears and does** (`earwig-log`, `M-x earwig-show-log`): each transcription with how long it took for how much audio, where dictation was cut and why, each step of the cleanup that changed a transcription (filler words, corrections, spoken punctuation, fitting it to where it goes), the wake word and how a command was told from the dictation, Pincer's events, and the commands run, each with the time. See [The log](docs/manual.md#the-log).
+- **"continue" goes somewhere and dictates there:** "continue this sentence" (before its period), "continue last / next sentence", "continue paragraph", "continue after / before this sentence" (a new one), "continue after this paragraph / item", "continue at the start of this sentence", "continue where I left off", "continue at the top / bottom", and "continue" alone; "add to" and "add before / after" say the same. Dictation starts once the command has run, unless it's going on already. See [Continuing somewhere else](docs/manual.md#continuing-somewhere-else).
+- **"stop dictation"** (or "stop dictating") ends dictation by voice, said after "okay" or the wake word: with Pincer listening, dictation can start and end hands-free.
 
 ### Fixed
 
+- **Dictation before a sentence's period** ending with "?" or "!" now ends the sentence with it, instead of losing it; dictation at the start of a sentence that doesn't end one, as "Honestly,", leaves the next word without its capital.
+- **"go into this sentence"** goes before its period, so dictation continues the sentence.
 - **"undo" said twice** undid and then redid, as each voice command starts a new undo sequence. It now goes further back each time; "redo" redoes.
 
 ## 0.3.0

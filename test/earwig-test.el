@@ -1255,6 +1255,168 @@ Who pays?
                                       "new paragraph before however")
                  "First.\n\nSecond\n\n\n\nhowever here.")))
 
+(defconst earwig-test-continue-text
+  "Sentence one. Sentence t|wo. Sentence three.\n\nOther para."
+  "Text for \"continue\", point in the second sentence.")
+
+(defun earwig-test-continue (command &optional dictation text mode)
+  "Return TEXT after the voice COMMAND, with | where it leaves point.
+Or with DICTATION inserted there, as it would be.  TEXT is
+`earwig-test-continue-text' by default, MODE `text-mode'.  The command
+must ask for dictation to start."
+  (let ((sentence-end-double-space nil)
+        (earwig--dictate-after-command nil))
+    (earwig-test-buffer (or text earwig-test-continue-text) (or mode #'text-mode)
+      (let ((inhibit-message t))
+        (earwig-run-command command))
+      (should earwig--dictate-after-command)
+      (if dictation
+          (earwig--insert-transcription dictation (point-marker))
+        (insert "|")))))
+
+(ert-deftest earwig-test-continue ()
+  (pcase-dolist (`(,command . ,expected)
+                 '(("continue this sentence" . "Sentence one. Sentence two|. Sentence three.")
+                   ("continue sentence" . "Sentence one. Sentence two|. Sentence three.")
+                   ("add to this sentence" . "Sentence one. Sentence two|. Sentence three.")
+                   ("continue last sentence" . "Sentence one|. Sentence two. Sentence three.")
+                   ("continue previous sentence" . "Sentence one|. Sentence two. Sentence three.")
+                   ("continue next sentence" . "Sentence one. Sentence two. Sentence three|.")
+                   ("continue the last sentence of this paragraph"
+                    . "Sentence one. Sentence two. Sentence three|.")
+                   ("continue paragraph" . "Sentence one. Sentence two. Sentence three.|")
+                   ("continue this line" . "Sentence one. Sentence two. Sentence three.|")
+                   ("continue after this sentence" . "Sentence one. Sentence two.| Sentence three.")
+                   ("add after this sentence" . "Sentence one. Sentence two.| Sentence three.")
+                   ("continue before this sentence" . "Sentence one. |Sentence two. Sentence three.")
+                   ("continue at the start of this sentence"
+                    . "Sentence one. |Sentence two. Sentence three.")
+                   ("add to the start of this sentence"
+                    . "Sentence one. |Sentence two. Sentence three.")
+                   ("continue" . "Sentence one. Sentence t|wo. Sentence three.")
+                   ("keep going" . "Sentence one. Sentence t|wo. Sentence three.")
+                   ("continue at the top" . "|Sentence one. Sentence two. Sentence three.")))
+    (should (equal (earwig-test-continue command)
+                   (concat expected "\n\nOther para."))))
+  (should (equal (earwig-test-continue "continue at the end")
+                 "Sentence one. Sentence two. Sentence three.\n\nOther para.|"))
+  (should (equal (earwig-test-continue "continue after this paragraph")
+                 "Sentence one. Sentence two. Sentence three.\n\n|\n\nOther para."))
+  (should (equal (earwig-test-continue "continue after this line")
+                 "Sentence one. Sentence two. Sentence three.\n|\n\nOther para."))
+  ;; Inside closing quotes and emphasis
+  (should (equal (earwig-test-continue "continue this sentence" nil "He said \"Go|.\" Then *done.*")
+                 "He said \"Go|.\" Then *done.*"))
+  (should (equal (earwig-test-continue "continue next sentence" nil "He said \"G|o.\" Then *done.*")
+                 "He said \"Go.\" Then *done|.*"))
+  ;; "go into" goes there too, without dictating
+  (let ((earwig--dictate-after-command nil)
+        (sentence-end-double-space nil))
+    (should (equal (earwig-test-buffer earwig-test-continue-text #'text-mode
+                     (let ((inhibit-message t))
+                       (earwig-run-command "go into this sentence"))
+                     (should-not earwig--dictate-after-command)
+                     (insert "|"))
+                   "Sentence one. Sentence two|. Sentence three.\n\nOther para.")))
+  ;; "add to" a heading dictates at the end of its own text
+  (should (equal (earwig-test-continue "add to the heading with budget" nil earwig-test-org #'org-mode)
+                 (string-replace "Numbers are in." "Numbers are in.|"
+                                 (string-replace "|" "" earwig-test-org)))))
+
+(ert-deftest earwig-test-continue-dictation ()
+  (pcase-dolist (`(,command ,dictation ,expected)
+                 '(("continue this sentence" "And more." "Sentence two and more.")
+                   ;; Its question mark takes the period's place
+                   ("continue this sentence" "Or is it?" "Sentence two or is it?")
+                   ("continue before this sentence" "And more." "And more. Sentence two.")
+                   ("continue after this sentence" "And more." "Sentence two. And more.")
+                   ;; The sentence goes on after it, without its capital
+                   ("continue at the start of this sentence" "Honestly," "Honestly, sentence two.")
+                   ("continue at the start of this sentence" "So I" "So I sentence two.")))
+    (should (equal (earwig-test-continue command dictation)
+                   (format "Sentence one. %s Sentence three.\n\nOther para." expected))))
+  (should (equal (earwig-test-continue "continue paragraph" "And more.")
+                 "Sentence one. Sentence two. Sentence three. And more.\n\nOther para."))
+  (should (equal (earwig-test-continue "continue after this paragraph" "And more.")
+                 "Sentence one. Sentence two. Sentence three.\n\nAnd more.\n\nOther para."))
+  ;; A name keeps its capital
+  (let ((earwig-keep-capitalized '("Sentence")))
+    (should (equal (earwig-test-continue "continue at the start of this sentence" "Honestly,")
+                   "Sentence one. Honestly, Sentence two. Sentence three.\n\nOther para.")))
+  (should (equal (earwig-test-continue "continue after this item" "Eggs."
+                                       "- Milk\n- Br|ead\n- Honey\n" #'org-mode)
+                 "- Milk\n- Bread\n- Eggs\n- Honey\n")))
+
+(ert-deftest earwig-test-continue-left-off ()
+  (let ((earwig--last-dictation nil))
+    (should-error (earwig-cmd-continue-left-off) :type 'user-error)
+    (with-temp-buffer
+      (insert "One. Two. Three.")
+      (setq earwig--last-dictation (list (copy-marker 6) (copy-marker 10) "Two."))
+      (goto-char (point-max))
+      (let ((inhibit-message t)
+            (earwig--dictate-after-command nil))
+        (earwig-run-command "continue where I left off")
+        (should earwig--dictate-after-command))
+      (should (= (point) 10)))))
+
+(ert-deftest earwig-test-continue-starts-dictation ()
+  (let ((sentence-end-double-space nil)
+        (recording nil)
+        started)
+    (cl-letf (((symbol-function 'earwig--recording-p) (lambda () recording))
+              ((symbol-function 'earwig--toggle-recording)
+               (lambda (mode) (push (list mode (current-buffer) (point)) started))))
+      (earwig-test-buffer earwig-test-continue-text #'text-mode
+        (set-window-buffer (selected-window) (current-buffer))
+        (let ((inhibit-message t))
+          (earwig--run-command-in "continue this sentence" (current-buffer))
+          (should (equal started (list (list 'dictate (current-buffer) 27))))
+          ;; Not for other commands
+          (setq started nil)
+          (earwig--run-command-in "go to line 1" (current-buffer))
+          (should-not started)
+          (goto-char 27)
+          ;; While dictating, dictation just goes on there
+          (setq started nil
+                recording t)
+          (earwig--run-command-in "continue next sentence" (current-buffer))
+          (should-not started)
+          (should (= (point) 43))
+          (should-not earwig--dictate-after-command))))))
+
+(ert-deftest earwig-test-stop-dictation ()
+  (let ((sentence-end-double-space nil)
+        (recording t)
+        (stopped 0)
+        started)
+    (cl-letf (((symbol-function 'earwig-stream-recording-p) (lambda () recording))
+              ((symbol-function 'earwig--recording-p) (lambda () recording))
+              ((symbol-function 'earwig-stream-stop) (lambda () (cl-incf stopped)))
+              ((symbol-function 'earwig--toggle-recording) (lambda (mode) (push mode started))))
+      (earwig-test-buffer "One two three|" #'text-mode
+        (set-window-buffer (selected-window) (current-buffer))
+        (let ((inhibit-message t))
+          (earwig--run-command-in "stop dictation" (current-buffer))
+          (should (= stopped 1))
+          ;; After the commands before it have run
+          (earwig--run-command-in "delete last word and then stop dictating" (current-buffer))
+          (should (= stopped 2))
+          (should (equal (buffer-string) "One two"))
+          ;; Stopping wins over continuing
+          (earwig--run-command-in "continue this sentence and then stop dictation" (current-buffer))
+          (should (= stopped 3))
+          (should-not started)
+          (should-not earwig--stop-after-command)
+          (should-not earwig--dictate-after-command)
+          ;; Not while not dictating
+          (setq recording nil)
+          (earwig--run-command-in "stop dictation" (current-buffer))
+          (should (= stopped 3))
+          (should-error (earwig-cmd-stop-dictation) :type 'user-error)))))
+  ;; "stop" alone isn't a command
+  (should-not (earwig-find-command "stop")))
+
 (ert-deftest earwig-test-go-into-focus-where ()
   (should (equal (earwig-test-buffer earwig-test-org #'org-mode
                    (let ((inhibit-message t))

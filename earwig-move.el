@@ -37,7 +37,16 @@
 ;;   change the PAIR around TARGET to PAIR
 ;;   new | add a paragraph | item | heading before | after | under DEST,
 ;;   new | add a subheading under DEST
-;;   go into DEST, add to DEST   to the end of a heading's own text
+;;   go into DEST                to the end of its own text: a heading's,
+;;                               before its subheadings
+;;   continue | add to DEST,     go there, as "go into" does, or make
+;;   continue | add before |     room for something new, and dictate:
+;;     after DEST, continue,     dictation starts once the command has
+;;     continue where I left     run (`earwig--dictate-after-command')
+;;     off, continue at the
+;;     top | bottom | end
+;;   stop dictation | dictating  end the dictation going on, once the
+;;                               command has run (`earwig--stop-after-command')
 ;;   open the link with WORDS, open that link, open the link in TARGET
 ;;   focus on TARGET, narrow to TARGET; show everything, widen
 ;;   where is TARGET, show me TARGET
@@ -64,7 +73,9 @@
 (require 'earwig-structure)
 
 (defvar evil-state)
+(defvar earwig--last-dictation)
 (declare-function evil-insert-state "evil-states" (&optional arg))
+(declare-function earwig-stream-recording-p "earwig-stream" ())
 (declare-function org-list-repair "org-list" ())
 (declare-function org-at-item-p "org-list" ())
 (declare-function org-open-at-point "org" (&optional arg))
@@ -745,13 +756,29 @@ or `subheading'; WHERE is `before', `after' or `under'."
        (earwig--new-heading (if (eq what 'subheading) 'under where)
                             (car (earwig--heading-there (car range))))))))
 
+(defun earwig--sentence-text-end (beg end)
+  "Return where text goes to continue the sentence from BEG to END.
+Before the punctuation that ends it, inside the quotes, brackets and
+emphasis that close after that: \"Go now|.\", *Done|.*; at its end if
+nothing ends it."
+  (save-excursion
+    (goto-char end)
+    (skip-chars-backward " \t\n" beg)
+    (let ((close (point)))
+      (skip-chars-backward "\"'”’»)]}*_/=~+`" beg)
+      (let ((inner (point)))
+        (skip-chars-backward ".?!…" beg)
+        (if (< (point) inner) (point) close)))))
+
 (defun earwig--into (range)
   "Return where text goes at the end of RANGE's own text.
 Opens a line for it if need be.
 A heading's own text ends before its first subheading, a list item's
-before its first sub-item."
+before its first sub-item, a sentence's before its period."
   (pcase-let ((`(,beg ,end ,_ ,_ ,unit) range))
     (cond
+     ((equal unit "sentence")
+      (earwig--sentence-text-end beg end))
      ((or (member unit '("heading" "section" "body"))
           (and (earwig--structure-mode-p)
                (let ((heading (earwig--heading-at beg (earwig--headings))))
@@ -780,6 +807,88 @@ before its first sub-item."
     (earwig--done-with-region)
     (goto-char (earwig--into range))
     (earwig--insert-state)))
+
+;;;; Continuing: going somewhere to dictate
+
+(defvar earwig--dictate-after-command nil
+  "Non-nil once a voice command running has asked for dictation to start.
+\"continue\" does, and `earwig--run-command-in' starts it once the
+commands have run, unless dictation is going on already.")
+
+(defun earwig--dictate-after ()
+  "Have dictation start at point once the voice command running has run."
+  (earwig--insert-state)
+  (setq earwig--dictate-after-command t))
+
+(defun earwig-cmd-continue (&optional target)
+  "Dictate at the end of TARGET's own text, an `earwig-target', or at point.
+Dictation starts once the command has run, unless it's going on.
+\"continue this sentence\" goes before its period, \"continue at the
+start of this sentence\" right there."
+  (when target
+    (if (eq (car (earwig-target-spec target)) 'edge)
+        (progn (earwig--done-with-region)
+               (earwig-cmd-go-to target))
+      (earwig-cmd-go-into target)))
+  (earwig--dictate-after))
+
+(defun earwig-cmd-continue-beside (where target)
+  "Dictate something new WHERE (`before' or `after') TARGET, an `earwig-target'.
+Next to a paragraph, list item or heading, a new one, as \"new paragraph
+after\" makes; next to a line, a new line; next to anything else, as a
+sentence or words, right before or after it, spaced as dictation is."
+  (let ((unit (nth 4 (earwig--target target))))
+    (pcase unit
+      ("paragraph" (earwig-cmd-new-at 'paragraph where target))
+      ((or "item" "checkbox") (earwig-cmd-new-at (intern unit) where target))
+      ((or "heading" "section") (earwig-cmd-new-at 'heading where target))
+      ("line"
+       (barf-if-buffer-read-only)
+       (pcase-let ((`(,beg ,end) (earwig--target target)))
+         (push-mark nil t)
+         (earwig--done-with-region)
+         (if (eq where 'before)
+             (progn (goto-char beg) (open-line 1))
+           (goto-char end)
+           (newline))))
+      (_
+       (earwig--done-with-region)
+       (earwig-cmd-go where target))))
+  (earwig--dictate-after))
+
+(defun earwig-cmd-continue-left-off ()
+  "Dictate where the last dictation ended, in its buffer."
+  (pcase-let ((`(,_ ,end) earwig--last-dictation))
+    (let ((buffer (and (markerp end) (marker-buffer end))))
+      (unless (buffer-live-p buffer)
+        (user-error "Nothing dictated to go back to"))
+      (unless (eq buffer (current-buffer))
+        (let ((window (get-buffer-window buffer)))
+          (if window (select-window window) (switch-to-buffer buffer)))
+        (set-buffer buffer))
+      (push-mark nil t)
+      (earwig--done-with-region)
+      (goto-char end)
+      (earwig--dictate-after))))
+
+(defvar earwig--stop-after-command nil
+  "Non-nil once a voice command running has asked for dictation to stop.
+\"stop dictation\" does, and `earwig--run-command-in' stops it once the
+commands have run.")
+
+(defun earwig-cmd-stop-dictation ()
+  "Have the dictation going on stop once the voice command running has run.
+What's said up to the command goes in, as when a dictation key stops it."
+  (unless (earwig-stream-recording-p)
+    (user-error "Not dictating"))
+  (setq earwig--stop-after-command t))
+
+(defun earwig-cmd-continue-at (where)
+  "Dictate at the top of the buffer, or with WHERE `bottom' at its end."
+  (push-mark nil t)
+  (earwig--done-with-region)
+  (goto-char (if (eq where 'bottom) (point-max) (point-min)))
+  (earwig--dictate-after))
 
 ;;;; Links, focus, where
 
@@ -938,11 +1047,52 @@ before its first sub-item."
   :go t
   (earwig-cmd-new-at 'subheading 'under target))
 
-(earwig-defcommand earwig-say-go-into ((| "go into" "add to") (target earwig--one-target))
+(earwig-defcommand earwig-say-go-into ("go into" (target earwig--one-target))
   "Go to the end of TARGET's own text."
-  :help "go into TARGET, add to TARGET  (the end of a heading's own text)"
+  :help "go into TARGET   (the end of its own text: a heading's, before its subheadings)"
   :go t
   (earwig-cmd-go-into target))
+
+(earwig-defcommand earwig-say-continue ((| "continue" "keep going"))
+  "Dictate at point: dictation starts, unless it's going on."
+  :help "continue, keep going   (dictation starts, at point)"
+  (earwig-cmd-continue))
+
+(earwig-defcommand earwig-say-continue-target ((| (seq "continue" (? "at")) "add to")
+                                               (target earwig--one-target))
+  "Dictate at the end of TARGET's own text, as \"go into\" goes."
+  :help "continue | add to TARGET   (\"continue this sentence\": before its period,
+      \"continue the next sentence\", \"continue this paragraph\",
+      \"continue at the start of this sentence\")"
+  :go t
+  (earwig-cmd-continue target))
+
+(earwig-defcommand earwig-say-continue-beside ((| "continue" "add")
+                                               (where (| "before" "after"))
+                                               (target earwig--one-target))
+  "Dictate something new WHERE TARGET: a sentence, paragraph, item, line."
+  :help "continue | add before | after TARGET   (a new sentence, paragraph,
+      item, heading or line there)"
+  :go t
+  (earwig-cmd-continue-beside (intern where) target))
+
+(earwig-defcommand earwig-say-continue-left-off ("continue where" (| "i" "we")
+                                                 (| "left off" "stopped"))
+  "Dictate where the last dictation ended."
+  :help "continue where I left off"
+  :go t
+  (earwig-cmd-continue-left-off))
+
+(earwig-defcommand earwig-say-continue-at ("continue at the" (where (| "top" "bottom" "end")))
+  "Dictate at the top or the end (WHERE) of the buffer."
+  :help "continue at the top | bottom | end"
+  :go t
+  (earwig-cmd-continue-at (if (equal where "top") 'top 'bottom)))
+
+(earwig-defcommand earwig-say-stop-dictation ("stop" (| "dictation" "dictating"))
+  "Stop dictating, once what's said up to here has gone in."
+  :help "stop dictation | dictating   (while dictating: the rest goes in, and it ends)"
+  (earwig-cmd-stop-dictation))
 
 (earwig-defcommand earwig-say-open-link ("open" (link earwig-part))
   "Open LINK, as \"the link with roadmap\"."

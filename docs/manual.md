@@ -24,6 +24,7 @@ Earwig is made for writing structured text, prose and notes in Org and Markdown 
   - [Replacing](#replacing)
   - [Moving, copying and wrapping](#moving-copying-and-wrapping)
   - [Moving and other editing](#moving-and-other-editing)
+  - [Continuing somewhere else](#continuing-somewhere-else)
   - [Emacs and Org commands](#emacs-and-org-commands)
 - [Dictation](#dictation)
   - [Cleanup](#cleanup)
@@ -195,6 +196,7 @@ The listening is done by [Pincer](https://github.com/thndrbrrr/earwig-pincer), a
 - `earwig-wake-words` are the wake words, as they're transcribed; set them to the words of Pincer's model, as above. They're the same words that give a command while dictating, so "okay" no longer does then. Earwig doesn't check that they match the model. Turning listen mode on says which words it listens for.
 - Outside dictation, the command is recorded from 1.5 s before the wake word was heard (`earwig-pincer-pre-roll`), so the wake word and what follows are all there however quickly you say them; what was said before the wake word is dropped. It's then a command as one given with a command key: shown in the echo area as you say it, and run at the pause after it, once it's complete (`earwig-command-pause`, or `earwig-unfinished-command-pause` while it isn't). C-g cancels it.
 - While dictating, with Pincer as the recorder (below), the wake word gives a command at any moment, without a pause before it: "…and that's the plan hey Jarvis select last sentence format bold". What you said before the wake word goes in as dictation before the command runs, and the command shows in blue after it, as after "okay". Earwig tells them apart by the wake word in the transcription, so they're transcribed together, as Orukeet hears words best whole and in context. If it hears the wake word as something that sounds like it, as "sell the" for "Zelda", the commands the text ends with are the command, and the sound-alike is dropped. With a short pause before the wake word, the dictation is cut there and goes in at once, as its provisional text shows it if that covers all of it (`earwig-wake-word-keeps-provisional-text`). It runs at the pause after it, once complete, as heard; if it isn't complete, it waits `earwig-unfinished-command-pause` before trying. Anything that isn't a command after the wake word isn't dictated: Earwig says so. If the dictation before ran into the wake word, what's caught with the command still goes in as dictation.
+- **Hands-free from start to end:** "hey Jarvis, continue this sentence" starts dictating there, and "hey Jarvis, stop dictation" ends it, after the rest of what you said has gone in; the wake word still works after that. See [Continuing somewhere else](#continuing-somewhere-else).
 - Say the wake word again during such a command to start the next one: the command said so far runs if it's complete and is dropped if it isn't, so you can start over after a slip. With `(setopt earwig-repeated-wake-word 'start-over)` it's always dropped.
 - With sox or ffmpeg recording, the wake word while dictating works as "okay" does, after a pause. While Earwig transcribes a recording that has stopped, it does nothing.
 - The microphone is open all the time, as the orange indicator on macOS shows. Turning `earwig-listen-mode` off closes it, unless Pincer is also the recorder (below); turning `earwig-mode` off always does, and turns listen mode off too. Turning listen mode on turns `earwig-mode` on. Audio stays on your computer. A Bluetooth headset switches to its low-quality call profile while the microphone is open.
@@ -332,7 +334,7 @@ Elsewhere, and in any buffer for paragraphs, as commands:
 | add a heading, add an item, add a paragraph … (the same)            | "add an item under the item with eggs": a sub-item                                                                                     |
 | new subheading under DEST                                           | a subheading, as the last one                                                                                                          |
 | new item under HEADING                                              | an item at the end of the heading's own text: the list it ends with goes on, at its outer level; otherwise a `- ` list starts there     |
-| go into DEST, add to DEST                                           | to the end of a heading's own text, before its first subheading, to add to it: "okay, go into the heading with budget", dictate, "go back" |
+| go into DEST                                                        | to the end of a heading's own text, before its first subheading, to add to it: "okay, go into the heading with budget", dictate, "go back". "add to DEST" does the same and starts dictating, see [Continuing somewhere else](#continuing-somewhere-else) |
 
 - DEST is one target, as in the tables above, not "every" or "and".
 - A heading or item goes where "new heading" or "new item" would put one if you were at DEST, or right before it. "under" makes a subheading or sub-item, the last.
@@ -420,6 +422,33 @@ B takes A's capital ("Monday" → "Tuesday" at a sentence start), but the capita
 - **Cut and paste:** "cut last sentence and then go before mercy and then paste" puts the sentence there with a space on either side, as dictation would; "move last sentence before mercy" does the same in one. Lines cut or copied whole ("cut this line", "copy last two lines") go in as lines: before the line point is on, or after it when point is at the end of its text.
 - **In evil,** paste goes after the cursor in normal state, but where "go before" or "go after" put it right after one of those. A visual selection is replaced. Lines cut or copied whole are line-wise for evil's own `p` and `P` too. Terminals get the paste as typed input, unspaced.
 
+### Continuing somewhere else
+
+"continue" goes somewhere and dictates there: it moves the cursor, as "go" would, and starts dictation once the command has run, as if you'd tapped a dictation key: tap one of `earwig-toggle-keys` to stop. Said while dictating, after "okay" or the wake word, it moves where the rest of your dictation goes, and dictation goes on. "add to" and "add before / after" say the same.
+
+With the cursor in the second of `One. Tw|o. Three.`:
+
+| Say                                                 | Dictation goes                                          |
+|-----------------------------------------------------|---------------------------------------------------------|
+| continue [this] sentence, add to this sentence      | at the end of `Two`, before its period                  |
+| continue last / previous sentence                   | at the end of `One`, before its period                  |
+| continue next sentence                              | at the end of `Three`, before its period                |
+| continue [this] paragraph, continue [this] line     | after `Three.`, as a new sentence                       |
+| continue after this sentence, add after …           | between `Two.` and `Three.`, as a new sentence          |
+| continue before this sentence, add before …         | before `Two.`, as a new sentence                        |
+| continue at the start of this sentence              | before `Two`, in the sentence: "Honestly," gives `Honestly, two.` |
+| continue, keep going                                | at the cursor                                           |
+| continue where I left off                           | where your last dictation ended, in its buffer          |
+| continue at the top / bottom / end                  | at the start or end of the buffer                       |
+
+**"stop dictation"** (or "stop dictating"), said while dictating after "okay" or the wake word, ends the dictation once the commands with it have run, as tapping the key would: what you said before it goes in first. It chains as any command: "scratch that and then stop dictation". With "continue" in the same chain, it stops.
+
+- **Any target** works, as "last" and "next" count for [targets](#units-quantities-and-filters): "continue the last sentence of this paragraph", "continue the paragraph with budget", "continue that" (the end of what you dictated last), "continue after budget".
+- **"continue TARGET"** goes where "go into" does, to the end of its own text: a sentence's before its period (and inside closing quotes, brackets and emphasis: `"Go|."`), a list item's before its sub-items, a heading's before its subheadings. "continue at the start of / the end of TARGET" goes exactly there.
+- **"continue after / before TARGET"** makes room for a new one next to it: a new paragraph, list item or heading, as "new paragraph after" makes, and a new line next to a line. Next to anything else, as a sentence or words, dictation goes right there, spaced as always.
+- **The period stays.** Continuing a sentence, Orukeet's period at the end of what you say goes, and the sentence's own period ends it. A question or exclamation mark you end with takes its place: "or is it?" after `Is it two` gives `Is it two or is it?`.
+- "go back" returns to where you were before "continue".
+
 ### Emacs and Org commands
 
 | Say                                                           | Does                                                  |
@@ -450,7 +479,7 @@ B takes A's capital ("Monday" → "Tuesday" at a sentence start), but the capita
 
 ### Cleanup
 
-Dictation drops "um" and "uh" (`earwig-filler-words`), applies your [corrections](#corrections), turns [spoken punctuation](#spoken-punctuation) into symbols, and fits the text to where it goes (capitals, spacing, punctuation). In a heading or list item it starts with a capital, and a heading or checkbox item gets no period unless you say "period" or it's more than one sentence. Words in `earwig-keep-capitalized` keep their capital mid-sentence.
+Dictation drops "um" and "uh" (`earwig-filler-words`), applies your [corrections](#corrections), turns [spoken punctuation](#spoken-punctuation) into symbols, and fits the text to where it goes (capitals, spacing, punctuation). In a heading or list item it starts with a capital, and a heading or checkbox item gets no period unless you say "period" or it's more than one sentence. Words in `earwig-keep-capitalized` keep their capital mid-sentence. Dictated right before the period of a sentence, it ends with that period, or with the question or exclamation mark you end with instead; at the start of a sentence, text that doesn't end one leaves the next word without its capital ("Honestly," before `Two.` gives `Honestly, two.`).
 
 It goes where point is, so click somewhere else and keep talking: the sentence you're saying ends where you moved.
 

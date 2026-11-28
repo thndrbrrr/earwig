@@ -205,6 +205,7 @@ Say "what can I say" for the full list:
 | [Format](docs/manual.md#formatting) (Org, Markdown)                                             | format bold, italic, underline, code, verbatim, strike through, plain + TARGET                                                                                                               |
 | [Replace](docs/manual.md#replacing)                                                             | replace A with B · replace A with B in TARGET · replace A with B everywhere · replace the next / every A with B · replace TARGET with B |
 | [Move](docs/manual.md#moving-and-other-editing)                                                 | go before TARGET · go after TARGET · go to the end of TARGET · go to top · go to line N · go to heading NAME · go back |
+| [Continue](docs/manual.md#continuing-somewhere-else)                                            | continue this sentence · continue last / next sentence · continue paragraph · continue after / before TARGET · continue at the start of TARGET · continue where I left off · add to TARGET, each then dictating |
 | [Rearrange](docs/manual.md#moving-copying-and-wrapping)                                         | move TARGET after TARGET · copy TARGET under TARGET · swap A with B · duplicate · rewrite · wrap TARGET in quotes · unwrap · replace the commas around TARGET with dashes |
 | [Clipboard and undo](docs/manual.md#moving-and-other-editing)                                   | paste · scratch that · undo · redo                                                                                                                                                           |
 | [Headings and lists](docs/manual.md#headings-and-lists-org-and-markdown) (Org, Markdown)        | new heading · new subheading · new item · new sub item · new checkbox, each with optional TEXT                                                                                               |
@@ -248,6 +249,8 @@ First we plan it.
 | okay, join last sentence                  | a sentence a pause split in two                                   |
 | okay, rewrite last sentence … okay, go back | saying a sentence again: it goes, you dictate its replacement, and "go back" returns to where you were |
 | okay, go into the heading with budget … okay, go back | adding to another section, and coming back              |
+| okay, stop dictation                      | ending dictation without a key; with Pincer, the wake word and "continue" start it again |
+| okay, continue last sentence             | adding to the sentence before, before its period; "continue" anywhere starts dictation too |
 | okay, new item under the item with eggs   | a sub-item somewhere else, dictated next                          |
 
 A word that's misheard again and again: put the cursor after it, press Cmd-e and type the right one. Earwig remembers it from then on (see [corrections](docs/manual.md#corrections)).

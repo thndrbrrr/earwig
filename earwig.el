@@ -819,6 +819,8 @@ process code left current."
       (progn
         ;; Given while dictating, it ends the dictation so far
         (earwig--stream-break)
+        (setq earwig--dictate-after-command nil
+              earwig--stop-after-command nil)
         (with-current-buffer (if (buffer-live-p buffer) buffer (window-buffer))
           (let ((before (and earwig-log (current-message))))
             (earwig--log "command" "runs in %s at %d" (current-buffer) (point))
@@ -828,10 +830,33 @@ process code left current."
                            (if (and after (not (equal after before)))
                                (format ", saying %S" (substring-no-properties after))
                              "")))))
-        (earwig--stream-after-command))
+        (earwig--stream-after-command)
+        (cond
+         ;; Said last, or not, stopping wins
+         (earwig--stop-after-command
+          (setq earwig--stop-after-command nil
+                earwig--dictate-after-command nil)
+          (earwig--log "command" "dictation stops")
+          (earwig-stream-stop))
+         (earwig--dictate-after-command
+          (setq earwig--dictate-after-command nil)
+          (earwig--dictate-where-left))))
     ;; REC again in the mode line, unless the next command is heard already
     (when (eq earwig--command-heard 'running)
       (earwig--stream-command-heard nil))))
+
+(defun earwig--dictate-where-left ()
+  "Start dictating where the voice command left point, for \"continue\".
+In the selected window's buffer, as if a dictation key had been
+tapped.  While dictation is going on, as for a command given while
+dictating, it just carries on there."
+  (if (earwig--recording-p)
+      (earwig--log "command" "dictation goes on, at %d" (point))
+    (with-current-buffer (window-buffer (selected-window))
+      (earwig--log "command" "dictation starts in %s at %d" (current-buffer) (point))
+      (condition-case err
+          (earwig--toggle-recording 'dictate)
+        (error (message "Couldn't start dictating: %s" (error-message-string err)))))))
 
 (defun earwig--process-text (text target pos)
   "Clean up TEXT recorded for buffer TARGET at POS, then act on it.
@@ -909,7 +934,8 @@ Return the symbol `command' for a command."
       (let* ((formatted (earwig-apply-format text nil target pos))
              (before (and earwig-log (earwig--log-before target pos)))
              (pos (earwig-absorb-before formatted target pos))
-             (fitted (earwig-fit-to-context formatted target pos)))
+             (fitted (earwig-fit-after formatted (earwig-fit-to-context formatted target pos)
+                                       target pos)))
         (when earwig-log
           (earwig--log-change "spoken punctuation and formatting" text formatted)
           (earwig--log-change "what's before it in the buffer" before
