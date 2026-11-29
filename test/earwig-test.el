@@ -2818,6 +2818,62 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
                         "pincer<   {\"event\": \"ready\"}"
                         "pincer<   {\"event\": \"wake\", \"position\": 8000}")))))))
 
+(ert-deftest earwig-test-pincer-stop ()
+  "Pincer stopped by hand is gone, with listen mode, and stays stopped, saying how to record."
+  (let ((earwig-mode t)
+        (earwig-listen-mode t)
+        (earwig-recorder 'pincer)
+        (earwig-pincer--stopped nil)
+        (earwig-pincer--ready t)
+        (earwig-pincer--recording nil)
+        ;; Exits once its input is closed, as Pincer does
+        (earwig-pincer--process (make-process :name "earwig-test-pincer" :command '("cat")
+                                              :connection-type 'pipe :noquery t
+                                              :sentinel #'earwig-pincer--sentinel))
+        (messages nil)
+        (started 0))
+    (earwig-test-logging
+     (cl-letf (((symbol-function 'message)
+                (lambda (format &rest args) (push (apply #'format format args) messages)))
+               ((symbol-function 'earwig-pincer--start) (lambda () (cl-incf started))))
+       (earwig-pincer-stop)
+       (should-not (process-live-p earwig-pincer--process))
+       (should-not earwig-listen-mode)
+       ;; Only the stop says so, not the sentinel, as when Pincer fails
+       (should (equal (cl-remove-if-not (lambda (m) (string-match-p "Pincer stopped" m)) messages)
+                      (list (concat "Pincer stopped, so Earwig can't record: "
+                                    (earwig-pincer--stopped-hint)))))
+       (should (string-match-p "sox.* or .ffmpeg" (earwig-pincer--stopped-hint)))
+       ;; It stays stopped, even as the recorder
+       (earwig-pincer-update)
+       (should (= started 0))
+       (should (string-match-p "\\`Pincer is stopped: "
+                               (cadr (should-error (earwig-pincer-ensure) :type 'user-error))))
+       ;; Listen mode starts it again
+       (earwig-listen-mode 1)
+       (should-not earwig-pincer--stopped)
+       (should (= started 1))))))
+
+(ert-deftest earwig-test-pincer-start-after-stop ()
+  "Pincer started again after a stop runs `earwig-pincer-command' as it is then."
+  (let ((earwig-mode t)
+        (earwig-listen-mode nil)
+        (earwig-recorder 'pincer)
+        (earwig-pincer-command '("earwig-pincer" "--model" "old"))
+        (earwig-input-device nil)
+        (earwig-pincer--process nil)
+        (earwig-pincer--stopped nil)
+        (command nil))
+    (earwig-test-logging
+     (cl-letf (((symbol-function 'make-process)
+                (lambda (&rest args) (setq command (plist-get args :command)) nil))
+               ((symbol-function 'message) #'ignore))
+       (earwig-pincer-stop)
+       (setq earwig-pincer-command '("earwig-pincer" "--model" "new"))
+       (earwig-pincer-start)
+       (should-not earwig-pincer--stopped)
+       (should (equal command '("earwig-pincer" "--model" "new" "--device" "default")))))))
+
 (defun earwig-test-pincer-program ()
   "Return the Pincer program the tests use, or nil.
 The environment variable EARWIG_PINCER names it; otherwise it's

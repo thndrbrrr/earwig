@@ -76,6 +76,10 @@
 (autoload 'earwig-pincer-after-wake-word "earwig-pincer")
 (autoload 'earwig-pincer-log "earwig-pincer"
   "Show what Pincer has written to stderr: its log and errors." t)
+(autoload 'earwig-pincer-stop "earwig-pincer"
+  "Stop Pincer, closing the microphone, and `earwig-listen-mode' with it." t)
+(autoload 'earwig-pincer-start "earwig-pincer"
+  "Start Pincer again after `earwig-pincer-stop'." t)
 (defvar eat-terminal)
 
 (defcustom earwig-input-device "default"

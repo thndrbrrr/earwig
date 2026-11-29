@@ -55,7 +55,10 @@
 ;;   nothing while Earwig transcribes a recording that has stopped.
 ;;
 ;; Either way, Pincer runs only while `earwig-mode' is on: turning that
-;; off stops it, and with it `earwig-listen-mode'.
+;; off stops it, and with it `earwig-listen-mode'.  `earwig-pincer-stop'
+;; stops it by hand, even as the recorder, and it stays stopped until
+;; `earwig-pincer-start' or `earwig-listen-mode' starts it again, with
+;; `earwig-pincer-command' as it is then.
 ;;
 ;; A recording through the helper is a process, as one by sox is, so the
 ;; rest of Earwig needn't tell them apart: a pipe process with no other
@@ -117,13 +120,17 @@ Pincer's --buffer, 3 s by default."
 (defvar earwig-pincer--stopped-count 0
   "How many times Pincer has said a recording stopped.")
 (defvar earwig-pincer--timeout nil "Timer stopping a recording at `earwig-recording-timeout'.")
+(defvar earwig-pincer--stopped nil
+  "Non-nil after `earwig-pincer-stop', until Pincer is started again.")
 
 ;;;; Pincer process
 
 (defun earwig-pincer--wanted-p ()
   "Non-nil if Pincer should run: it records, or listens for its wake word.
-Only while `earwig-mode' is on, so turning that off closes the microphone."
+Only while `earwig-mode' is on, so turning that off closes the microphone,
+and not after `earwig-pincer-stop'."
   (and (bound-and-true-p earwig-mode)
+       (not earwig-pincer--stopped)
        (or (bound-and-true-p earwig-listen-mode)
            (eq (earwig--recorder) 'pincer))))
 
@@ -158,7 +165,10 @@ It's wanted while `earwig-mode' is on, with `earwig-listen-mode' or the
 
 (defun earwig-pincer-ensure ()
   "Have Pincer running and ready, starting it and waiting if need be.
-Signal an error if it isn't ready in 30 seconds."
+Signal an error if it isn't ready in 30 seconds, or if it's been
+stopped with `earwig-pincer-stop'."
+  (when earwig-pincer--stopped
+    (user-error "Pincer is stopped: %s" (earwig-pincer--stopped-hint)))
   (if (process-live-p earwig-pincer--process)
       (unless earwig-pincer--ready
         (message "Starting Pincer..."))
@@ -172,14 +182,58 @@ Signal an error if it isn't ready in 30 seconds."
       (error "Pincer stopped: %s" (earwig-pincer--stderr))))
   earwig-pincer--process)
 
-(defun earwig-pincer--quit ()
-  "Stop Pincer: close its input, and kill it if it hasn't exited in 3 s."
+(defun earwig-pincer--quit (&optional wait)
+  "Stop Pincer: close its input, and kill it if it hasn't exited in 3 s.
+With WAIT, return only once it's gone."
   (let ((proc earwig-pincer--process))
     (when (process-live-p proc)
       (process-send-eof proc)
-      (run-at-time 3 nil (lambda ()
-                           (when (process-live-p proc)
-                             (delete-process proc)))))))
+      (if wait
+          (with-timeout (3 (delete-process proc))
+            (while (process-live-p proc)
+              (accept-process-output proc 0.1)))
+        (run-at-time 3 nil (lambda ()
+                             (when (process-live-p proc)
+                               (delete-process proc))))))))
+
+;;;###autoload
+(defun earwig-pincer-stop ()
+  "Stop Pincer, closing the microphone, and `earwig-listen-mode' with it.
+Even when it's the recorder (`earwig-recorder'): Earwig can't record
+through it then.  A recording through it stops.  It stays stopped until
+`earwig-pincer-start' or `earwig-listen-mode' starts it again, with
+`earwig-pincer-command' as it is then, so a new model or options take
+effect."
+  (interactive)
+  (let ((running (process-live-p earwig-pincer--process)))
+    (setq earwig-pincer--stopped t)
+    ;; Gone before listen mode goes, which would close its input again
+    (earwig-pincer--quit t)
+    (when (bound-and-true-p earwig-listen-mode)
+      (earwig-listen-mode -1))
+    (message "%s%s"
+             (if running "Pincer stopped" "Pincer wasn't running; it won't start")
+             (if (eq (earwig--recorder) 'pincer)
+                 (concat ", so Earwig can't record: " (earwig-pincer--stopped-hint))
+               ""))))
+
+;;;###autoload
+(defun earwig-pincer-start ()
+  "Start Pincer again after `earwig-pincer-stop'.
+With `earwig-pincer-command' as it is now.  It runs while `earwig-mode'
+is on, with `earwig-listen-mode' or the `pincer' recorder."
+  (interactive)
+  (setq earwig-pincer--stopped nil)
+  (earwig-pincer-update)
+  (unless (earwig-pincer--wanted-p)
+    (message "Pincer runs while `earwig-mode' is on, with `earwig-listen-mode' or `pincer' as `earwig-recorder'")))
+
+(defun earwig-pincer--stopped-hint ()
+  "Say how to record again after `earwig-pincer-stop'."
+  (substring-no-properties
+   (substitute-command-keys
+    "\\[earwig-pincer-start] or \\[earwig-listen-mode] starts it again, \
+or set `earwig-recorder' to `sox' or `ffmpeg' to record without it")))
 
 (defun earwig-pincer--send (command)
   "Send Pincer COMMAND, an alist."
@@ -335,6 +389,9 @@ stops, unless it's the recorder."
   :group 'earwig-pincer
   (condition-case err
       (progn
+        (when earwig-listen-mode
+          ;; After `earwig-pincer-stop'
+          (setq earwig-pincer--stopped nil))
         (when (and earwig-listen-mode (not (bound-and-true-p earwig-mode)))
           ;; Its body updates Pincer
           (earwig-mode 1))
