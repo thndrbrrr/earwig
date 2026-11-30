@@ -137,8 +137,10 @@ transcribed again.  A command, or commands chained, is complete
 unless it ends with one of `earwig-chain-words' or needs more, as
 \"go to line\" before its number; ending with one of
 `earwig-cancel-words' completes it too.  Speech is told from the
-background noise as in streaming dictation, see
-`earwig-stream-speech-ratio'; before you've said anything, it waits."
+background noise as in streaming dictation: by Pincer's VAD while it
+records, so music without vocals or a fan doesn't keep the command
+from ending (`earwig-vad-min-score'), and otherwise by its level, see
+`earwig-stream-speech-ratio'.  Before you've said anything, it waits."
   :type 'number)
 
 (defcustom earwig-unfinished-command-pause 3.0
@@ -598,8 +600,19 @@ Measures the audio recorded since last time, in 30 ms frames.  See
                (not earwig--stream-pushed-to-talk))
       ;; An error in a timer would only say the timer failed
       (condition-case err
-          (let* ((audio (or (earwig--recorded-so-far file) ""))
-                 (end (- (length audio) (mod (length audio) earwig--stream-frame-bytes))))
+          (let* ((vad (earwig--vad-p earwig--record-process))
+                 ;; Pincer's VAD needs no levels
+                 (audio (unless vad (or (earwig--recorded-so-far file) "")))
+                 (end (if vad
+                          (earwig--recorded-size file)
+                        (- (length audio) (mod (length audio) earwig--stream-frame-bytes)))))
+            (when vad
+              (let ((spans (earwig--vad-spans earwig--record-process)))
+                (setq earwig--auto-stop-speech (and (earwig--vad-speech-between spans 0 end) t)
+                      earwig--auto-stop-speech-end (earwig--vad-speech-end spans end)
+                      earwig--auto-stop-quiet (/ (- end earwig--auto-stop-speech-end)
+                                                 earwig--stream-frame-bytes)
+                      earwig--auto-stop-read end)))
             (while (< earwig--auto-stop-read end)
               (let ((level (earwig--frame-level audio earwig--auto-stop-read))
                     (noise (earwig--stream-noise earwig--auto-stop-levels)))
@@ -626,9 +639,10 @@ Measures the audio recorded since last time, in 30 ms frames.  See
                   (when (or complete
                             (and earwig-unfinished-command-pause
                                  (>= quiet earwig-unfinished-command-pause)))
-                    (earwig--log "record" "%s after %.2fs of quiet, heard as %S"
+                    (earwig--log "record" "%s after %.2fs of quiet%s, heard as %S"
                                  (if complete "a complete command" "an unfinished command")
-                                 quiet (car earwig--preview-heard))
+                                 quiet (if vad ", as Pincer's VAD told it" "")
+                                 (car earwig--preview-heard))
                     ;; The preview has all of it: no need to transcribe it again
                     (when complete
                       (setq earwig--record-final (car earwig--preview-heard)))
@@ -670,6 +684,12 @@ See `earwig-commands-complete-p' and `earwig-cancel-words'."
 
 ;;;; Command preview
 
+(defun earwig--recorded-size (file)
+  "Return how many bytes of audio the recorder has written to the WAV FILE.
+Less its header, of 44 bytes as Pincer writes it."
+  (let ((size (max 0 (- (or (file-attribute-size (file-attributes file)) 0) 44))))
+    (- size (mod size 2))))
+
 (defun earwig--recorded-so-far (file)
   "Return the audio samples the recorder has written to the WAV FILE so far.
 As a unibyte string, from its data chunk on; nil if there's none yet."
@@ -691,7 +711,12 @@ To show it, with `earwig-command-preview', and for
   (let ((file earwig--record-file))
     (when (and file
                (process-live-p earwig--record-process)
-               (not (process-live-p earwig--preview-request)))
+               (not (process-live-p earwig--preview-request))
+               ;; While the pause after the command is listened for,
+               ;; only once something more was said
+               (or (not earwig--auto-stop-timer)
+                   earwig--stream-pushed-to-talk
+                   (> earwig--auto-stop-speech-end earwig--preview-size)))
       (let* ((audio (earwig--recorded-so-far file))
              (bytes (length audio)))
         ;; Half a second at least, and more than last time

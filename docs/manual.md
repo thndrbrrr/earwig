@@ -12,6 +12,7 @@ Earwig is made for writing structured text, prose and notes in Org and Markdown 
   - [Push-to-talk](#push-to-talk)
   - [Streaming and provisional text](#streaming-and-provisional-text)
   - [Recording through Pincer (experimental)](#recording-through-pincer-experimental)
+  - [Telling speech from noise](#telling-speech-from-noise)
   - [Microphone and keyboard timing](#microphone-and-keyboard-timing)
   - [Checking the setup](#checking-the-setup)
 - [Voice commands](#voice-commands)
@@ -116,6 +117,25 @@ Any key can push to talk, and a key in both lists does either: tapped it toggles
 - It streams, as sox does, and records commands and dictation that doesn't stream.
 - It records `earwig-input-device`, as named in the system's sound settings; a change takes effect when Pincer next starts (turn `earwig-mode` off and on).
 - sox isn't needed then. With `auto`, it records while Pincer is stopped (`M-x earwig-pincer-stop`); `(setopt earwig-recorder 'pincer)` records only with Pincer. `M-x earwig-check-setup` checks whichever records.
+- It tells speech from other sound with a voice activity detector (VAD), Silero VAD, and says where speech starts and ends; Earwig goes by that rather than by how loud the sound is. See [Telling speech from noise](#telling-speech-from-noise).
+
+### Telling speech from noise
+
+Pauses end segments and commands, and speech keeps dictation from stopping by itself, so Earwig has to tell speech from other sound. It does that one of two ways, depending on what records:
+
+| | sox, or Pincer with `--no-vad` | Pincer, with its VAD (the default) |
+|-|-|-|
+| Speech is | sound `earwig-stream-speech-ratio` (3) times louder than the background noise, for `earwig-stream-speech-onset` (0.15 s) | what Pincer's VAD scores as speech, for its `--vad-onset` (0.12 s) |
+| Music, TV, a fan | count as speech when loud: segments don't end, nor do commands, and dictation doesn't stop for silence | don't count, unless they're singing or talking |
+| Sent to the speech server | the whole segment, from pause to pause | the speech, with `earwig-vad-margin` (0.3 s) before and after it |
+| Settings | `earwig-stream-speech-ratio`, `earwig-stream-speech-onset`, `earwig-stream-noise-floor` | `earwig-vad-min-score`, `earwig-vad-margin`, and Pincer's `--vad-*` options in `earwig-pincer-command` |
+
+The pauses themselves (`earwig-dictation-pause`, `earwig-command-pause`, `earwig-unfinished-command-pause`, `earwig-dictation-silence-timeout`) are the same either way, counted from where the speech ended.
+
+- With Pincer, the VAD only applies to what Pincer records. A command after the wake word always is; with `earwig-recorder` set to `sox`, dictation and commands started with a key aren't.
+- Speech the VAD wasn't sure of, a mean score below `earwig-vad-min-score` (0.5), counts as noise. With `earwig-log` on, the `pincer<` lines show each `speech-end` with its `mean`; lower the setting if quiet speech is lost, or set it to nil to count all of it.
+- Singing and talking on TV are speech to the VAD too, so a command over a song with vocals still ends only when the song pauses, and the lyrics may show in its preview.
+- To go back to the loudness test with Pincer, add `"--no-vad"` to `earwig-pincer-command`. A Pincer older than its VAD gives the loudness test too.
 
 ### Microphone and keyboard timing
 
@@ -153,7 +173,8 @@ macOS asks for microphone access the first time Emacs records. If it was denied,
       earwig-hold-release-delay   0.15
       earwig-hold-typing-repeats  3)
 
-;; Streaming: pauses and speech depend on the microphone, the rest on the CPU
+;; Streaming: pauses and speech depend on the microphone, the rest on the CPU.
+;; The -speech- and -noise- settings are for sox, see "Telling speech from noise"
 (setq earwig-dictation-pause             1.5
       earwig-stream-speech-ratio         3.0
       earwig-stream-speech-onset         0.15  ; shorter sounds are noise
@@ -614,11 +635,11 @@ Each line in *earwig-log* has the time and what it's about. Positions are second
 
 | Line | What it has |
 |------|-------------|
-| `pincer<`, `pincer>`, `pincer` | Pincer's events as it wrote them (a `wake` with its score and position), what Earwig sent it, and Pincer starting and exiting |
+| `pincer<`, `pincer>`, `pincer` | Pincer's events as it wrote them (a `wake` with its score and position, `speech-start` and `speech-end` with where the speech is and how sure the VAD was), what Earwig sent it, and Pincer starting and exiting |
 | `record` | A recording starting (dictation or command, by key or wake word, the recorder, where it goes), the microphone going live, and stopping: how much audio, and for a command, whether it was complete or unfinished after how long a pause |
 | `orukeet` | Each request to the speech server, what for (a segment, provisional text, a command's preview, a whole recording), how much audio, how long it took, and its answer word for word, before any cleanup |
 | `cleanup` | Each step of the cleanup that changed that answer, before and after: filler words dropped, each correction applied (`earwig-corrections`, and `earwig-corrections-commands` with whether the command needed them), spoken punctuation and formatting, what was taken from the text before it ("tomorrow." losing its period to a "comma"), fitting it to where it goes (capitals, spaces, a period dropped), and a correction across two segments |
-| `segment` | Streaming dictation cutting a segment, where and why (a pause, the longest segment, point moving, a command ending, the wake word, recording stopping), the background noise level then, and whether it went in as its provisional text; segments dropped, and where point moved to |
+| `segment` | Streaming dictation cutting a segment, where and why (a pause, the longest segment, point moving, a command ending, the wake word, recording stopping), the background noise level then or that Pincer's VAD told the speech, the part sent without the silence around the speech, and whether it went in as its provisional text; segments dropped, and where point moved to |
 | `wake` | The wake word: where Pincer heard it in the dictation, how far Earwig had measured, and whether it cut at a pause before it or made the whole segment the command; or why it was ignored |
 | `split` | How a command after the wake word was told from the dictation before it: at the wake word, at the commands it ends with (and a sound-alike dropped), or not at all; the dictation and the commands |
 | `heard` | Each transcription acted on, as Orukeet wrote it, and what it became in the end: the dictation as inserted, a command, or nothing |
@@ -771,7 +792,8 @@ All options live under `M-x customize-group RET earwig RET`, the speech server, 
 - **`earwig-curly-quotes`** – Whether dictated quotes and apostrophes are curly: where `electric-quote-mode` is on (the default), everywhere, or nowhere.
 - **`earwig-dictation-structure`** – Headings and list items said in dictation.
 - **`earwig-format-markup`** – The markup "format STYLE" uses in each major mode.
-- **`earwig-streaming`** and **`earwig-stream-*`** – Streaming (on by default): how loud and how long a sound must be to count as speech (`-speech-ratio`, `-speech-onset`, `-noise-floor`), provisional text and how much of the server's time it may take (`-provisional`, `-provisional-interval`, `-provisional-share`), the longest segment (`-max-segment`), and typing over provisional text (`-flush-on-key`, `-flush-punctuation`).
+- **`earwig-vad-min-score`**, **`earwig-vad-margin`** – With Pincer's VAD: the least mean score of speech that counts (0.5), and the audio kept before and after the speech sent to the server (0.3 s). See [Telling speech from noise](#telling-speech-from-noise).
+- **`earwig-streaming`** and **`earwig-stream-*`** – Streaming (on by default): how loud and how long a sound must be to count as speech, with sox (`-speech-ratio`, `-speech-onset`, `-noise-floor`), provisional text and how much of the server's time it may take (`-provisional`, `-provisional-interval`, `-provisional-share`), the longest segment (`-max-segment`), and typing over provisional text (`-flush-on-key`, `-flush-punctuation`).
 - **`earwig-hold-*`** – Telling a held key, push-to-talk, from a tap; `earwig-hold-debug` logs the key repeat intervals.
 - **Faces and icons** – `earwig-mode-line-recording` (red), `earwig-mode-line-command` (blue) and `earwig-mode-line-transcribing` for REC, CMD and STT in the mode line, and their icons ● and ▶ (`earwig-recording-icon`, `earwig-command-icon`), also before provisional text (`earwig-provisional-icons`), with `earwig-provisional-chain-mark` between chained commands; `earwig-provisional` for provisional text, `earwig-provisional-command` for that of a command said while dictating (unset, it takes the color of CMD), and `earwig-flash` for text that flashes.
 - **`earwig-speech-server-base-url`**, **`earwig-speech-server-model`** – The address of the speech server Earwig sends recordings to, and the model name it asks for.
@@ -793,8 +815,8 @@ Run `M-x earwig-check-setup` first. Beyond what it finds:
 | A spoken quote, punctuation or command is ignored or comes out wrong | Orukeet may have misheard it, or put punctuation in it: turn on `earwig-log` to see what it wrote, and add a correction for a mishearing that recurs                                              |
 | Dictation stops while the key is still held                          | Repeats arrive further apart than `earwig-hold-release-delay`                                                                                                                                                                      |
 | A sentence is split at a pause to think                              | Raise `earwig-dictation-pause`                                                                                                                                                                                                     |
-| Streaming never ends a segment                                       | Background noise counts as speech: raise `earwig-stream-speech-ratio`, or `earwig-stream-noise-floor` for a microphone with noise suppression                                                                                       |
-| Streaming cuts in the middle of quiet speech                         | Lower `earwig-stream-speech-ratio`                                                                                                                                                                                                 |
+| Streaming never ends a segment                                       | Background noise counts as speech: record with Pincer, whose VAD tells speech from noise; with sox, raise `earwig-stream-speech-ratio`, or `earwig-stream-noise-floor` for a microphone with noise suppression                      |
+| Streaming cuts in the middle of quiet speech                         | With sox, lower `earwig-stream-speech-ratio`; with Pincer, lower `earwig-vad-min-score`, or Pincer's `--vad-threshold`                                                                                                             |
 | The first syllable of a short word is lost                           | Lower `earwig-stream-speech-onset`                                                                                                                                                                                                 |
 | The fan runs while you dictate                                       | Each transcription keeps the CPU busy: raise `earwig-stream-provisional-interval`, lower `earwig-stream-provisional-share`, or turn off `earwig-stream-provisional`                                                                 |
 | The same word keeps coming out wrong                                 | Fix it once with Cmd-e; it's remembered in `earwig-corrections-learned`                                                                                                                                                            |

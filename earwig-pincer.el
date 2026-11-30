@@ -69,7 +69,18 @@
 ;; helper to stop; once the helper says it has, the process is deleted,
 ;; and its sentinel finds the recording complete.
 ;;
-;; The design, and what's planned, is in docs/roadmap/wake-word.md.
+;; Unless it's started with --no-vad, Pincer runs a voice activity
+;; detector (VAD) too, and says where speech starts and ends.  While it
+;; records, the process standing for the recording has the property
+;; `earwig-vad', and `earwig-speech' holds the speech in it
+;; (`earwig--vad-spans', earwig-stream.el), from its `started' event
+;; and the `speech-start' and `speech-end' events after it: positions
+;; less where the recording started, as the wake word's.  Earwig then
+;; tells speech by them, rather than by the levels of the audio, in
+;; dictation and commands alike.  A Pincer without a VAD gives none.
+;;
+;; The design, and what's planned, is in docs/roadmap/wake-word.md and
+;; docs/roadmap/speech-detection-vad.md.
 
 ;;; Code:
 
@@ -113,6 +124,10 @@ Pincer's --buffer, 3 s by default."
 (defvar earwig-listen-mode)
 (defvar earwig-pincer--process nil "Pincer process.")
 (defvar earwig-pincer--ready nil "Non-nil once Pincer has said it's ready.")
+(defvar earwig-pincer--vad nil
+  "Pincer's voice activity detector, as its `ready' event says, or nil.
+An alist of its settings; nil with --no-vad, or from a Pincer without
+one.")
 (defvar earwig-pincer--pending "" "Output of Pincer not yet a whole line.")
 (defvar earwig-pincer--recording nil
   "The process standing for Pincer's recording, while it records.")
@@ -285,16 +300,22 @@ MARK is \"<\" for what Pincer wrote, \">\" for what Earwig sent it, and
   (let-alist event
     (pcase .event
       ("ready"
-       (setq earwig-pincer--ready t)
+       (setq earwig-pincer--ready t
+             earwig-pincer--vad (and (consp .vad) .vad))
        (when (bound-and-true-p earwig-listen-mode)
          (earwig-pincer--listening-message)))
       ("wake"
        (if (bound-and-true-p earwig-listen-mode)
-           (earwig-pincer--wake .position)
+           (earwig-pincer--wake .position (and (numberp .speech) .speech))
          (earwig--log "wake" "ignored: listen mode is off")))
       ("started"
        (setq earwig-pincer--started t
-             earwig-pincer--from .from))
+             earwig-pincer--from .from)
+       (earwig-pincer--speech-in-recording .speech))
+      ("speech-start"
+       (earwig-pincer--speech .from nil nil))
+      ("speech-end"
+       (earwig-pincer--speech .from .to .mean))
       ("stopped"
        (cl-incf earwig-pincer--stopped-count)
        (earwig-pincer--stopped))
@@ -333,6 +354,8 @@ after that many seconds.  See the commentary."
                                  :noquery t
                                  :sentinel sentinel)))
     (process-put proc 'earwig-stop #'earwig-pincer--stop-recording)
+    (when earwig-pincer--vad
+      (process-put proc 'earwig-vad t))
     (setq earwig-pincer--recording proc
           earwig-pincer--started nil
           earwig-pincer--from 0)
@@ -347,6 +370,36 @@ after that many seconds.  See the commentary."
     ;; Pincer's audio is flowing already
     (setq earwig--audio-flowing t)
     proc))
+
+(defun earwig-pincer--speech-in-recording (spans)
+  "Note the speech SPANS in the recording, as Pincer's `started' event says.
+A vector of [FROM TO], positions, TO not a number for speech going on.
+See `earwig--vad-spans'."
+  (let ((proc earwig-pincer--recording))
+    (when (earwig--vad-p proc)
+      (process-put proc 'earwig-speech
+                   (nreverse
+                    (mapcar (lambda (span)
+                              (list (- (aref span 0) earwig-pincer--from)
+                                    (and (numberp (aref span 1))
+                                         (- (aref span 1) earwig-pincer--from))
+                                    nil))
+                            (and (vectorp spans) spans)))))))
+
+(defun earwig-pincer--speech (from to mean)
+  "Note speech from Pincer's position FROM, in the recording.
+On to position TO, with MEAN its mean score; TO and MEAN nil while it's
+going on.  Once Pincer has said it started the recording, which says
+what speech it has already.  See `earwig--vad-spans'."
+  (let ((proc earwig-pincer--recording))
+    (when (and earwig-pincer--started (earwig--vad-p proc))
+      (let* ((from (- from earwig-pincer--from))
+             (spans (process-get proc 'earwig-speech))
+             (span (assoc from spans))
+             (rest (list (and to (- to earwig-pincer--from)) mean)))
+        (if span
+            (setcdr span rest)
+          (process-put proc 'earwig-speech (cons (cons from rest) spans)))))))
 
 (defun earwig-pincer--stop-recording (proc)
   "Have Pincer stop the recording PROC stands for.
@@ -428,16 +481,18 @@ stops, unless it's the recorder."
                (mapconcat (lambda (words) (format "\"%s\"" words)) earwig-wake-words " or ")
              "nothing: set `earwig-wake-words'")))
 
-(defun earwig-pincer--wake (position)
+(defun earwig-pincer--wake (position &optional speech)
   "Act on the wake word, heard at Pincer's POSITION.
 While dictating through Pincer, cut the dictation there for the
-command (`earwig-stream-wake'); otherwise, unless Earwig records or
+command (`earwig-stream-wake'), before the speech it's in, which starts
+at SPEECH if Pincer's VAD says; otherwise, unless Earwig records or
 transcribes, record the command after it."
   (cond
    ((and (earwig-stream-recording-p)
          (eq earwig--stream-process earwig-pincer--recording)
          earwig-pincer--started)
-    (earwig-stream-wake (- position earwig-pincer--from)))
+    (earwig-stream-wake (- position earwig-pincer--from)
+                        (and speech (- speech earwig-pincer--from))))
    ((or (earwig--recording-p) (earwig--record-transcribing-p) (earwig-stream-transcribing-p))
     (earwig--log "wake" "ignored: %s"
                  (cond ((earwig-stream-recording-p)

@@ -2425,6 +2425,7 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
 (defmacro earwig-test-streaming (&rest body)
   "Run BODY as if streaming dictation into the current buffer at point."
   `(let ((earwig--stream-dir (make-temp-file "earwig-test-" t))
+         (earwig--stream-process nil)
          (earwig--stream-target (copy-marker (point) t))
          (earwig--stream-start (copy-marker (point)))
          (earwig--stream-join nil)
@@ -2759,9 +2760,13 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
         (earwig-pincer--from 32000)
         woken)
     (cl-letf (((symbol-function 'earwig-stream-recording-p) #'always)
-              ((symbol-function 'earwig-stream-wake) (lambda (pos) (setq woken pos))))
+              ((symbol-function 'earwig-stream-wake)
+               (lambda (pos &optional speech) (setq woken (list pos speech)))))
       (earwig-pincer--wake 100000)
-      (should (= woken 68000))
+      (should (equal woken '(68000 nil)))
+      ;; With where the speech it's in starts, as Pincer's VAD says
+      (earwig-pincer--wake 100000 90000)
+      (should (equal woken '(68000 58000)))
       ;; Not while sox records it
       (setq woken nil)
       (let ((earwig--stream-process 'sox))
@@ -3017,7 +3022,7 @@ the speech server or Pincer."
            (earwig-wake-words '("hey jarvis"))
            (earwig--mode 'dictate)
            (woken nil)
-           (record (lambda (pos) (push pos woken))))
+           (record (lambda (pos &optional _speech) (push pos woken))))
       (advice-add 'earwig-stream-wake :before record)
       (unwind-protect
           (progn
@@ -3908,6 +3913,284 @@ several finished requests at once and run their callbacks in any order."
             (should (string-match-p "\\`Hello world[,.] this is a test\\. And this is the second part\\.\\'"
                                     (buffer-string)))))
       (delete-directory dir t))))
+
+;;;; Speech told by Pincer's VAD
+
+(defmacro earwig-test-with-vad (var &rest body)
+  "Run BODY with VAR bound to a recording whose speech Pincer's VAD tells."
+  (declare (indent 1))
+  `(let ((,var (make-pipe-process :name "earwig-test-vad" :noquery t)))
+     (process-put ,var 'earwig-vad t)
+     (unwind-protect
+         (progn ,@body)
+       (delete-process ,var))))
+
+(ert-deftest earwig-test-vad-spans ()
+  "The speech Pincer's VAD told: where it ends, where it is, and the gaps in it."
+  (let ((earwig-vad-min-score 0.5))
+    (earwig-test-with-vad proc
+      (process-put proc 'earwig-speech '((50000 nil nil) (30000 40000 0.3) (10000 20000 0.9)))
+      (should (earwig--vad-p proc))
+      (should-not (earwig--vad-p 'sox))
+      ;; Not speech scoring less than the least, once it's known
+      (let ((spans (earwig--vad-spans proc)))
+        (should (equal spans '((50000 nil nil) (10000 20000 0.9))))
+        (let ((earwig-vad-min-score nil))
+          (should (= (length (earwig--vad-spans proc)) 3)))
+        ;; Speech going on ends where it's measured to
+        (should (= (earwig--vad-speech-end spans 5000) 0))
+        (should (= (earwig--vad-speech-end spans 15000) 15000))
+        (should (= (earwig--vad-speech-end spans 45000) 20000))
+        (should (= (earwig--vad-speech-end spans 60000) 60000))
+        (should (earwig--vad-speech-between spans 19000 25000))
+        (should-not (earwig--vad-speech-between spans 20000 50000))
+        (should (earwig--vad-speech-between spans 49000 51000))
+        ;; The middle of the longest gap, at a sample
+        (should (= (earwig--vad-gap spans 0 60000) 35000))
+        (should (= (earwig--vad-gap spans 15000 22000) 21000))
+        (should-not (earwig--vad-gap spans 12000 19000))
+        (should (= (earwig--vad-gap '((1002 2000 nil)) 0 1500) 500))))))
+
+(ert-deftest earwig-test-pincer-vad-events ()
+  "Pincer's speech events are noted in its recording, in bytes of it."
+  (let ((earwig-pincer--vad nil)
+        (earwig-pincer--ready nil)
+        (earwig-pincer--recording nil)
+        (earwig-pincer--started nil)
+        (earwig-pincer--from 0)
+        (earwig-pincer--timeout nil)
+        (earwig-pincer--pending "")
+        (earwig--audio-flowing nil)
+        (earwig-listen-mode nil))
+    (cl-letf (((symbol-function 'earwig-pincer-ensure) #'ignore)
+              ((symbol-function 'earwig-pincer--send) #'ignore))
+      (cl-flet ((events (&rest lines)
+                  (earwig-pincer--filter nil (concat (string-join lines "\n") "\n"))))
+        ;; Without a VAD, as with --no-vad, or from an older Pincer
+        (events "{\"event\": \"ready\", \"vad\": null}")
+        (should-not earwig-pincer--vad)
+        (events "{\"event\": \"ready\"}")
+        (should-not earwig-pincer--vad)
+        (let ((proc (earwig-pincer-record "/tmp/earwig-test.raw" 'raw #'ignore)))
+          (should-not (earwig--vad-p proc))
+          (delete-process proc))
+        (events "{\"event\": \"ready\", \"vad\": {\"model\": \"silero-v4\", \"threshold\": 0.5}}")
+        (should earwig-pincer--vad)
+        (let ((proc (earwig-pincer-record "/tmp/earwig-test.raw" 'raw #'ignore)))
+          (unwind-protect
+              (progn
+                (should (earwig--vad-p proc))
+                ;; Before it's started, as `started' says what's in it
+                (events "{\"event\": \"speech-start\", \"from\": 2500, \"position\": 4500, \"score\": 0.8}")
+                (should-not (process-get proc 'earwig-speech))
+                (events "{\"event\": \"started\", \"path\": \"/tmp/earwig-test.raw\", \"from\": 3000, \"position\": 9000, \"speech\": [[1000, 2000], [2500, null]]}")
+                (should (equal (process-get proc 'earwig-speech)
+                               '((-500 nil nil) (-2000 -1000 nil))))
+                (events "{\"event\": \"speech-end\", \"from\": 2500, \"to\": 8000, \"position\": 12800, \"peak\": 0.9, \"mean\": 0.7}"
+                        "{\"event\": \"speech-start\", \"from\": 20000, \"position\": 24000, \"score\": 0.8}")
+                (should (equal (process-get proc 'earwig-speech)
+                               '((17000 nil nil) (-500 5000 0.7) (-2000 -1000 nil))))
+                (events "{\"event\": \"speech-end\", \"from\": 20000, \"to\": 30000, \"position\": 34800, \"peak\": 0.5, \"mean\": 0.4}")
+                (should (equal (earwig--vad-spans proc) '((-500 5000 0.7) (-2000 -1000 nil)))))
+            (delete-process proc)))))))
+
+(ert-deftest earwig-test-stream-vad ()
+  "With Pincer's VAD, speech is what it told, not what's loud.
+Segments are cut at its pauses and sent without the silence around the
+speech; speech it scored low doesn't count."
+  (with-temp-buffer
+    (set-window-buffer nil (current-buffer))
+    (earwig-test-stream-audio
+      (earwig-test-with-vad proc
+        (let ((earwig--stream-process proc)
+              (earwig-dictation-pause 0.6)
+              (earwig-vad-margin 0.3)
+              (earwig-vad-min-score 0.5))
+          ;; Loud, but not speech: music, say
+          (earwig-test-say '(60 . 3000))
+          (should-not earwig--stream-speech)
+          ;; Nor are its levels measured
+          (should-not earwig--stream-levels)
+          ;; Speech from 1 s on, going on
+          (process-put proc 'earwig-speech '((32000 nil nil)))
+          (earwig-test-say '(20 . 3000))
+          (should earwig--stream-speech)
+          (should (= earwig--stream-quiet 0))
+          (should (= earwig--stream-speech-end (* 80 960)))
+          ;; It ended at 2 s, as Pincer says after its hangover: the pause
+          ;; is counted from there, and cut in its middle
+          (process-put proc 'earwig-speech '((32000 64000 0.9)))
+          (earwig-test-say '(5 . 3000))
+          (should (= earwig--stream-quiet (/ (- (* 85 960) 64000) 960)))
+          (should (= earwig--stream-segment-start 0))
+          (earwig-test-say '(5 . 3000))
+          (should (= earwig--stream-segment-start (- (* 87 960) (* 10 960))))
+          ;; Sent from 0.3 s before the speech to 0.3 s after it
+          (should (= (length earwig-test-sent) 1))
+          (should (= (file-attribute-size (file-attributes (car earwig-test-sent)))
+                     (+ 44 (- (+ 64000 9600) (- 32000 9600)))))
+          ;; Speech scored low isn't any
+          (process-put proc 'earwig-speech '((90000 110000 0.3) (32000 64000 0.9)))
+          (earwig-test-say '(40 . 3000))
+          (should-not earwig--stream-speech)
+          (should (= earwig--stream-speech-end 64000))
+          (should (= (length earwig-test-sent) 1))
+          ;; The longest segment is cut in a gap in the speech, or at
+          ;; its quietest frame when there's none
+          (should (= (earwig--stream-quietest earwig--stream-read 50)
+                     (- earwig--stream-read (* 25 960))))
+          (process-put proc 'earwig-speech '((0 nil nil)))
+          (with-temp-file (earwig--stream-raw)
+            (set-buffer-multibyte nil)
+            (insert (earwig-test-frames '(20 . 3000) '(5 . 20) '(35 . 3000))))
+          (should (= (earwig--stream-quietest (* 60 960) 50) (+ (* 24 960) 480)))
+          (process-put proc 'earwig-speech '((40000 nil nil) (0 30000 0.9)))
+          (should (= (earwig--stream-quietest (* 60 960) 50) 35000)))))))
+
+(ert-deftest earwig-test-stream-vad-wake-cut ()
+  "With Pincer's VAD, the wake word cuts before the speech it's in."
+  (earwig-test-streaming
+   (earwig-test-with-vad proc
+     (let ((earwig--stream-process proc)
+           (earwig-vad-min-score 0.5)
+           (pos 96000))
+       (cl-flet ((speech (&rest spans) (process-put proc 'earwig-speech spans)))
+         (setq earwig--stream-read pos
+               earwig--stream-segment-start 0)
+         ;; Dictation, a pause, and the speech the wake word is in: in
+         ;; the middle of the pause
+         (speech '(70000 nil nil) '(10000 50000 0.9))
+         (should (= (earwig--stream-wake-cut pos 70000) 60000))
+         ;; Where it starts, if Pincer doesn't say: the speech going on
+         (should (= (earwig--stream-wake-cut pos) 60000))
+         ;; or the speech ended just before it
+         (speech '(70000 90000 0.9) '(10000 50000 0.9))
+         (should (= (earwig--stream-wake-cut pos) 60000))
+         ;; In speech since before the segment: its start, and the text
+         ;; is split at the wake word
+         (speech '(-5000 nil nil))
+         (should (= (earwig--stream-wake-cut pos -5000) 0))
+         ;; Nothing said before it, or only what scored low
+         (speech '(70000 nil nil) '(10000 50000 0.2))
+         (should (= (earwig--stream-wake-cut pos 70000) 35000))
+         (should-not (earwig--stream-loud-between 0 35000))
+         (should (earwig--stream-loud-between 0 80000))
+         ;; Not before the segment's start
+         (setq earwig--stream-segment-start 80000)
+         (should (= (earwig--stream-wake-cut pos 70000) 80000)))))))
+
+(ert-deftest earwig-test-command-pause-vad ()
+  "With Pincer's VAD, a command ends at a pause in its speech, over music too."
+  (earwig-test-with-vad proc
+    (let* ((file (make-temp-file "earwig-test-" nil ".wav"))
+           (write (lambda (frames)
+                    ;; Loud throughout
+                    (let ((audio (earwig-test-frames (cons frames 3000))))
+                      (with-temp-buffer
+                        (set-buffer-multibyte nil)
+                        (insert (earwig--wav-header (length audio)) audio)
+                        (let ((coding-system-for-write 'no-conversion))
+                          (write-region nil nil file nil 'silent))))))
+           (earwig--record-file file)
+           (earwig--record-process proc)
+           (earwig--stream-pushed-to-talk nil)
+           (earwig--record-auto-stop t)
+           (earwig-command-pause 1.0)
+           (earwig-unfinished-command-pause 2.0)
+           (earwig-vad-min-score 0.5)
+           (earwig--auto-stop-timer nil)
+           (earwig--auto-stop-read 0)
+           (earwig--auto-stop-levels nil)
+           (earwig--auto-stop-speech nil)
+           (earwig--auto-stop-quiet 0)
+           (earwig--auto-stop-speech-end 0)
+           (earwig--preview-size 0)
+           (earwig--preview-heard nil)
+           (earwig--record-final nil)
+           (earwig--record-wake nil)
+           (previews 0)
+           stopped)
+      (unwind-protect
+          (cl-letf (((symbol-function 'earwig--stop-recorder) (lambda (_) (setq stopped t)))
+                    ((symbol-function 'earwig--preview-tick)
+                     (lambda ()
+                       (cl-incf previews)
+                       (setq earwig--preview-size (earwig--recorded-size file)))))
+            ;; Music before speaking isn't speech
+            (funcall write 60)
+            (earwig--auto-stop-tick)
+            (should-not earwig--auto-stop-speech)
+            (should-not earwig--auto-stop-levels)
+            ;; Speech going on
+            (process-put proc 'earwig-speech '((57600 nil nil)))
+            (funcall write 100)
+            (earwig--auto-stop-tick)
+            (should earwig--auto-stop-speech)
+            (should (= earwig--auto-stop-speech-end 96000))
+            (should (= earwig--auto-stop-quiet 0))
+            ;; It ended: what's said is transcribed now, and it's complete,
+            ;; but the pause isn't long enough yet
+            (process-put proc 'earwig-speech '((57600 76800 0.9)))
+            (earwig--auto-stop-tick)
+            (should (= earwig--auto-stop-quiet 20))
+            (should (= previews 1))
+            (setq earwig--preview-heard (cons "Go to top." earwig--preview-size))
+            (should-not stopped)
+            ;; Over the music still, it stops after the command pause
+            (funcall write 120)
+            (earwig--auto-stop-tick)
+            (should stopped)
+            (should (equal earwig--record-final "Go to top."))
+            ;; Speech scored low isn't any
+            (setq stopped nil)
+            (process-put proc 'earwig-speech '((57600 76800 0.2)))
+            (earwig--auto-stop-tick)
+            (should-not earwig--auto-stop-speech))
+        (delete-file file)))))
+
+(ert-deftest earwig-test-preview-after-speech ()
+  "While the pause after a command is listened for, it's previewed only after new speech."
+  (let* ((file (make-temp-file "earwig-test-" nil ".wav"))
+         (proc (make-pipe-process :name "earwig-test" :noquery t))
+         (write (lambda (bytes)
+                  (with-temp-buffer
+                    (set-buffer-multibyte nil)
+                    (insert (earwig--wav-header bytes) (make-string bytes 0))
+                    (let ((coding-system-for-write 'no-conversion))
+                      (write-region nil nil file nil 'silent)))))
+         (earwig--record-file file)
+         (earwig--record-process proc)
+         (earwig--preview-request nil)
+         (earwig--preview-size 0)
+         (earwig--auto-stop-timer 'timer)
+         (earwig--auto-stop-speech-end 0)
+         (earwig--stream-pushed-to-talk nil)
+         (sent 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'earwig-server-transcribe)
+                   (lambda (&rest _) (cl-incf sent) nil)))
+          (funcall write 32000)
+          ;; Nothing said yet
+          (earwig--preview-tick)
+          (should (= sent 0))
+          (setq earwig--auto-stop-speech-end 20000)
+          (earwig--preview-tick)
+          (should (= sent 1))
+          (should (= earwig--preview-size 32000))
+          ;; Nothing said since
+          (funcall write 64000)
+          (earwig--preview-tick)
+          (should (= sent 1))
+          ;; Unless pushed to talk, or not listening for the pause
+          (let ((earwig--stream-pushed-to-talk t))
+            (earwig--preview-tick))
+          (should (= sent 2))
+          (funcall write 96000)
+          (let ((earwig--auto-stop-timer nil))
+            (earwig--preview-tick))
+          (should (= sent 3)))
+      (delete-process proc)
+      (delete-file file))))
 
 (provide 'earwig-test)
 ;;; earwig-test.el ends here

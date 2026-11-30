@@ -58,10 +58,16 @@
 ;; the same recording, in the same queue, so the dictation said before
 ;; it is in before it runs.
 ;;
-;; Speech is told from the noise by how loud a sound is and how long it
-;; lasts (`earwig-stream-speech-ratio', `earwig-stream-speech-onset'),
-;; so clicks and knocks neither start a segment nor keep one from
-;; ending; audio without speech isn't sent to the server.
+;; Speech is told from the noise in one of two ways.  While Pincer
+;; records with its voice activity detector (VAD), on unless it's
+;; started with --no-vad, Pincer says where speech starts and ends
+;; (`earwig--vad-spans'), so music, TV or a fan don't count as speech,
+;; and the silence before and after the speech in a segment isn't sent
+;; (`earwig-vad-margin').  Otherwise, as with sox, speech is told by how
+;; loud a sound is and how long it lasts (`earwig-stream-speech-ratio',
+;; `earwig-stream-speech-onset').  Either way clicks and knocks neither
+;; start a segment nor keep one from ending, and audio without speech
+;; isn't sent to the server.
 ;;
 ;; While you talk, the part since the last pause is transcribed about
 ;; every second too, if there was speech since the last time, and less
@@ -110,7 +116,9 @@ in the middle of a sentence end up as a full stop."
 (defcustom earwig-dictation-silence-timeout 120
   "Seconds without speech after which dictation stops by itself.
 As long as you keep talking, it goes on, however long.  Speech is told
-from the background noise as for the pauses, see
+from the background noise as for the pauses: by Pincer's VAD while it
+records (`earwig-vad-min-score'), so background sound doesn't keep
+dictation going, and otherwise by its level, see
 `earwig-stream-speech-ratio'.  Not while a push-to-talk key is held.
 nil to stop dictation only with its key or by voice.  Dictation
 without streaming stops at `earwig-recording-timeout' instead."
@@ -155,12 +163,15 @@ complete, it's dropped, so you start over.
   "How many times louder than the background noise counts as speech.
 Relative rather than absolute, as microphones differ a lot in level;
 lower it if pauses are found in the middle of quiet speech, raise it if
-background noise keeps segments from ending."
+background noise keeps segments from ending.  While sox records, or
+Pincer without its VAD (--no-vad); with it, Pincer tells speech, see
+`earwig-vad-min-score'."
   :type 'number)
 
 (defcustom earwig-stream-speech-onset 0.15
   "Seconds a sound must stay loud to count as speech.
-See `earwig-stream-speech-ratio'.  Clicks, knocks and keys typed are
+See `earwig-stream-speech-ratio'; not with Pincer's VAD, which has an
+onset of its own (--vad-onset).  Clicks, knocks and keys typed are
 shorter, so they neither start a segment nor keep one from ending,
 which spares the speech server transcribing them.  It only decides
 whether there is speech: the audio before it is still sent with it.
@@ -173,8 +184,30 @@ Speech must be `earwig-stream-speech-ratio' times louder than the
 background noise, or than this if that is quieter.  Microphones with
 noise suppression record near-silence between words, against which the
 faintest sound would count as speech.  Also for
-`earwig-command-pause'."
+`earwig-command-pause'.  Not with Pincer's VAD."
   :type 'number)
+
+(defcustom earwig-vad-min-score 0.5
+  "Least mean score of speech Pincer's VAD tells, from 0 to 1, to count.
+While Pincer records with its voice activity detector, it says where
+speech starts and ends, and how sure it was of it as the mean of its
+scores.  Speech scoring less counts as noise: it neither keeps a
+segment or command from ending, nor keeps dictation from stopping for
+silence, nor is a segment of it alone sent to the server.  Until it
+ends, speech counts, as its mean isn't known yet.  The log
+\(`earwig-log') shows each `speech-end' with its mean.  nil to count
+all of it."
+  :type '(choice (const :tag "All speech" nil) number)
+  :group 'earwig)
+
+(defcustom earwig-vad-margin 0.3
+  "Seconds of audio kept before and after the speech in a segment.
+While Pincer records with its VAD, the silence before the first
+speech of a segment and after its last isn't sent to the speech server,
+which then has less to transcribe, but this much is, so the sounds
+that begin and end words aren't cut.  nil to send segments whole."
+  :type '(choice (const :tag "Whole segments" nil) number)
+  :group 'earwig)
 
 ;; Shared with earwig.el
 (defvar earwig-input-device)
@@ -316,6 +349,10 @@ See `earwig-stream-speech-onset'.")
 (defvar earwig--stream-queue nil
   "Segments waiting to be transcribed, as (FILE . START).
 START is the byte offset where the segment starts in the recording.")
+(defvar earwig--stream-sent-from nil
+  "Where the audio sent of each segment file starts, as (FILE . BYTE).
+Later than where the segment starts with silence trimmed off, see
+`earwig--stream-trim'; for the log.")
 (defvar earwig--stream-curl nil
   "The transcription request in flight, until its text has been acted on.
 Not just until its process exits: Emacs may read the output of several
@@ -404,6 +441,7 @@ must end this long before, so a pause inside the wake word isn't one.")
         earwig--stream-levels nil
         earwig--stream-count 0
         earwig--stream-queue nil
+        earwig--stream-sent-from nil
         earwig--stream-curl nil
         earwig--stream-target (copy-marker (point) t)
         earwig--stream-start (copy-marker (point))
@@ -436,8 +474,10 @@ must end this long before, so a pause inside the wake word isn't one.")
                           :noquery t
                           :filter #'earwig--recorder-filter
                           :sentinel #'earwig--stream-recorder-sentinel))))
-  (earwig--log "record" "streaming dictation starts, recording through %s, into %s at %d"
-               (earwig--recorder) (current-buffer) (point))
+  (earwig--log "record" "streaming dictation starts, recording through %s%s, into %s at %d"
+               (earwig--recorder)
+               (if (earwig--stream-vad-p) ", speech told by its VAD" "")
+               (current-buffer) (point))
   (setq earwig--stream-timer (run-at-time 0.2 0.2 #'earwig--stream-measure))
   (add-hook 'pre-command-hook #'earwig--stream-flush-on-key)
   (add-hook 'post-command-hook #'earwig--stream-point-moved)
@@ -463,6 +503,101 @@ must end this long before, so a pause inside the wake word isn't one.")
           (earwig--show-phase 'transcribing)
           (earwig--stream-measure t))
       (earwig--show-phase nil))))
+
+;;;; Speech told by Pincer's VAD
+
+;; While Pincer records with its VAD, the process standing for the
+;; recording has the property `earwig-vad', and `earwig-speech' holds
+;; the speech Pincer has told in it (earwig-pincer.el).  Where speech
+;; ends is known only once Pincer's hangover has passed after it;
+;; until then it's going on, up to whatever audio is measured.  So what
+;; follows is told anew from them each time, rather than frame by
+;; frame, and a pause is counted from where the speech ended.
+
+(defun earwig--vad-p (proc)
+  "Non-nil if Pincer's VAD tells the speech in the recording PROC stands for."
+  (and (processp proc) (process-get proc 'earwig-vad) t))
+
+(defun earwig--vad-spans (proc)
+  "Return the speech Pincer's VAD told in the recording PROC stands for.
+As a list of (FROM TO MEAN), newest first: bytes of the recording,
+FROM perhaps before its start, TO nil while it's going on, and MEAN the
+mean score, nil while it isn't known.  Without the speech whose MEAN is
+below `earwig-vad-min-score'."
+  (seq-remove (lambda (span)
+                (and earwig-vad-min-score (nth 2 span) (< (nth 2 span) earwig-vad-min-score)))
+              (and (processp proc) (process-get proc 'earwig-speech))))
+
+(defun earwig--vad-speech-end (spans pos)
+  "Return where the last of the speech SPANS before byte POS ends, or 0.
+Speech going on at POS ends there.  See `earwig--vad-spans'."
+  (let ((end 0))
+    (dolist (span spans end)
+      (when (< (car span) pos)
+        (setq end (max end (min pos (or (nth 1 span) pos))))))))
+
+(defun earwig--vad-speech-between (spans beg end)
+  "Non-nil if any of the speech SPANS is between bytes BEG and END."
+  (seq-some (lambda (span)
+              (and (< (car span) end)
+                   (or (null (nth 1 span)) (> (nth 1 span) beg))))
+            spans))
+
+(defun earwig--even (pos)
+  "Return byte POS of the recording, at the start of its sample."
+  (* 2 (floor pos 2)))
+
+(defun earwig--vad-gap (spans beg end)
+  "Return the middle of the longest stretch without speech from BEG to END.
+In the speech SPANS; nil if there's none of a 30 ms frame at least."
+  (let ((pos beg)
+        (best nil)
+        (longest (1- earwig--stream-frame-bytes)))
+    (cl-flet ((gap (gap-end)
+                (when (> (- gap-end pos) longest)
+                  (setq longest (- gap-end pos)
+                        best (earwig--even (/ (+ pos gap-end) 2))))))
+      (dolist (span (sort (seq-filter (lambda (span)
+                                        (earwig--vad-speech-between (list span) beg end))
+                                      spans)
+                          (lambda (a b) (< (car a) (car b)))))
+        (gap (min end (car span)))
+        (setq pos (max pos (if (nth 1 span) (min end (nth 1 span)) end))))
+      (gap end))
+    best))
+
+(defun earwig--stream-vad-p ()
+  "Non-nil if Pincer's VAD tells the speech in the streaming dictation."
+  (earwig--vad-p earwig--stream-process))
+
+(defun earwig--stream-vad-frame (spans frame-end)
+  "Tell from Pincer's VAD whether there's speech up to byte FRAME-END.
+SPANS is the speech it told, see `earwig--vad-spans'.  As
+`earwig--stream-frame' does from levels: whether the segment has
+speech, where the last speech ends, and the quiet since."
+  (setq earwig--stream-speech-end (earwig--vad-speech-end spans frame-end)
+        earwig--stream-speech (and (earwig--vad-speech-between
+                                    spans earwig--stream-segment-start frame-end)
+                                   t)
+        earwig--stream-quiet (max 0 (/ (- frame-end (max earwig--stream-speech-end
+                                                         earwig--stream-segment-start))
+                                       earwig--stream-frame-bytes))))
+
+(defun earwig--stream-trim (beg end)
+  "Return (BEG . END), the audio of a segment to send, less silence.
+With Pincer's VAD, from `earwig-vad-margin' seconds before the first
+speech in it to as long after the last; as it is otherwise."
+  (let ((spans (and earwig-vad-margin
+                    (earwig--stream-vad-p)
+                    (seq-filter (lambda (span) (earwig--vad-speech-between (list span) beg end))
+                                (earwig--vad-spans earwig--stream-process))))
+        (margin (* 2 (round (* (or earwig-vad-margin 0) 16000)))))
+    (if (null spans)
+        (cons beg end)
+      (cons (max beg (earwig--even (- (apply #'min (mapcar #'car spans)) margin)))
+            (if (seq-some (lambda (span) (null (nth 1 span))) spans)
+                end
+              (min end (earwig--even (+ (apply #'max (mapcar #'cadr spans)) margin))))))))
 
 ;;;; Finding the pauses
 
@@ -512,50 +647,59 @@ With FINAL, also send the rest of the recording as the last segment."
            (end (- size (mod size earwig--stream-frame-bytes)))
            (pause-frames (round (/ earwig-dictation-pause 0.03))))
       (when (> end earwig--stream-read)
-        (let ((bytes (with-temp-buffer
-                       (set-buffer-multibyte nil)
-                       (insert-file-contents-literally raw nil earwig--stream-read end)
-                       (buffer-string))))
-          (cl-loop for offset from 0 below (length bytes) by earwig--stream-frame-bytes
-                   do (let ((level (earwig--frame-level bytes offset))
-                            (noise (earwig--stream-noise)))
-                        (push level earwig--stream-levels)
-                        ;; About ten seconds of history
-                        (when (> (length earwig--stream-levels) 330)
-                          (setq earwig--stream-levels (butlast earwig--stream-levels)))
-                        (let ((frame-end (+ earwig--stream-read offset earwig--stream-frame-bytes)))
-                          (earwig--stream-frame level noise frame-end)
-                          (cond
-                           ;; A command after Pincer's wake word ends by
-                           ;; the command pauses only
-                           ((earwig--stream-command-segment-p)
-                            (earwig--stream-end-command frame-end t))
-                           ;; One found by its wake word, sooner if it's
-                           ;; complete
-                           ((earwig--stream-end-command frame-end nil))
-                           ((and earwig--stream-speech
-                                 (>= earwig--stream-quiet pause-frames))
-                            ;; Cut in the middle of the pause
-                            (earwig--stream-cut (- frame-end (* (/ earwig--stream-quiet 2)
-                                                                  earwig--stream-frame-bytes))
-                                                nil "at a pause"))
-                           ((and earwig-stream-max-segment
-                                 (> (- frame-end earwig--stream-segment-start)
-                                    (* earwig-stream-max-segment 32000)))
-                            (if earwig--stream-speech
-                                (progn
-                                  (earwig--stream-cut (earwig--stream-quietest frame-end)
-                                                      nil "at the longest segment")
-                                  ;; Cut in the middle of speech
-                                  (setq earwig--stream-speech t))
-                              ;; Nothing said: not worth transcribing.  The
-                              ;; last half second stays, as speech may be
-                              ;; starting in it.
+        (let* ((vad (earwig--stream-vad-p))
+               (spans (and vad (earwig--vad-spans earwig--stream-process)))
+               ;; Pincer's VAD needs no levels
+               (bytes (unless vad
+                        (with-temp-buffer
+                          (set-buffer-multibyte nil)
+                          (insert-file-contents-literally raw nil earwig--stream-read end)
+                          (buffer-string)))))
+          (cl-loop for frame-end from (+ earwig--stream-read earwig--stream-frame-bytes) to end
+                   by earwig--stream-frame-bytes
+                   do (progn
+                        (if vad
+                            (earwig--stream-vad-frame spans frame-end)
+                          (let ((level (earwig--frame-level
+                                        bytes (- frame-end earwig--stream-read
+                                                 earwig--stream-frame-bytes)))
+                                (noise (earwig--stream-noise)))
+                            (push level earwig--stream-levels)
+                            ;; About ten seconds of history
+                            (when (> (length earwig--stream-levels) 330)
+                              (setq earwig--stream-levels (butlast earwig--stream-levels)))
+                            (earwig--stream-frame level noise frame-end)))
+                        (cond
+                         ;; A command after Pincer's wake word ends by
+                         ;; the command pauses only
+                         ((earwig--stream-command-segment-p)
+                          (earwig--stream-end-command frame-end t))
+                         ;; One found by its wake word, sooner if it's
+                         ;; complete
+                         ((earwig--stream-end-command frame-end nil))
+                         ((and earwig--stream-speech
+                               (>= earwig--stream-quiet pause-frames))
+                          ;; Cut in the middle of the pause
+                          (earwig--stream-cut (- frame-end (* (/ earwig--stream-quiet 2)
+                                                                earwig--stream-frame-bytes))
+                                              nil "at a pause"))
+                         ((and earwig-stream-max-segment
+                               (> (- frame-end earwig--stream-segment-start)
+                                  (* earwig-stream-max-segment 32000)))
+                          (if earwig--stream-speech
                               (progn
-                                (earwig--log "segment" "dropped %s: no speech"
-                                             (earwig--log-range earwig--stream-segment-start
-                                                                (- frame-end 16000)))
-                                (setq earwig--stream-segment-start (- frame-end 16000)))))))))
+                                (earwig--stream-cut (earwig--stream-quietest frame-end)
+                                                    nil "at the longest segment")
+                                ;; Cut in the middle of speech
+                                (setq earwig--stream-speech t))
+                            ;; Nothing said: not worth transcribing.  The
+                            ;; last half second stays, as speech may be
+                            ;; starting in it.
+                            (progn
+                              (earwig--log "segment" "dropped %s: no speech"
+                                           (earwig--log-range earwig--stream-segment-start
+                                                              (- frame-end 16000)))
+                              (setq earwig--stream-segment-start (- frame-end 16000))))))))
           (setq earwig--stream-read end)))
       ;; The rest is sent if it has speech; noise alone makes Orukeet
       ;; invent text.  If no segment was cut at all, it's sent anyway, so
@@ -591,10 +735,32 @@ the last speech, or since it started."
 
 (defun earwig--stream-quietest (frame-end &optional frames)
   "Return the middle of the quietest frame in the 1.5 s up to FRAME-END.
-With FRAMES, in that many frames up to it instead."
-  (let* ((recent (seq-take earwig--stream-levels (or frames 50)))
-         (index (cl-position (apply #'min recent) recent)))
-    (- frame-end (* index earwig--stream-frame-bytes) (/ earwig--stream-frame-bytes 2))))
+With FRAMES, in that many frames up to it instead.  With Pincer's VAD,
+the middle of the longest stretch without speech in them, if there's
+one; otherwise their levels are measured now."
+  (let ((frames (or frames 50)))
+    (or (and (earwig--stream-vad-p)
+             (earwig--vad-gap (earwig--vad-spans earwig--stream-process)
+                              (max 0 (- frame-end (* frames earwig--stream-frame-bytes)))
+                              frame-end))
+        (let* ((recent (if (earwig--stream-vad-p)
+                           (earwig--stream-levels-to frame-end frames)
+                         (seq-take earwig--stream-levels frames)))
+               (index (cl-position (apply #'min recent) recent)))
+          (- frame-end (* index earwig--stream-frame-bytes) (/ earwig--stream-frame-bytes 2))))))
+
+(defun earwig--stream-levels-to (frame-end frames)
+  "Return the levels of the FRAMES frames up to byte FRAME-END, newest first.
+Measured from the recording now, for Pincer's VAD, which needs none
+otherwise.  Fewer if the recording starts later."
+  (let* ((count (max 1 (min frames (/ frame-end earwig--stream-frame-bytes))))
+         (beg (- frame-end (* count earwig--stream-frame-bytes)))
+         (bytes (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert-file-contents-literally (earwig--stream-raw) nil beg frame-end)
+                  (buffer-string))))
+    (nreverse (cl-loop for offset from 0 below (length bytes) by earwig--stream-frame-bytes
+                       collect (earwig--frame-level bytes offset)))))
 
 (defun earwig--le-bytes (number count)
   "Return NUMBER as COUNT little-endian bytes."
@@ -625,19 +791,27 @@ With FRAMES, in that many frames up to it instead."
 With RAW, it's transcribed already, as RAW: it isn't sent to the
 server, but goes in as RAW in its turn.  WHY says why it's cut, for
 the log (`earwig-log')."
-  (earwig--log "segment" "cut %s %s%s, noise %s%s"
-               (earwig--log-range earwig--stream-segment-start end) (or why "")
-               (if (assoc earwig--stream-segment-start earwig--stream-commands)
-                   " (a command after the wake word)" "")
-               (let ((noise (earwig--stream-noise))) (if noise (round noise) "unknown"))
-               (if raw (format ", kept as heard: %S" raw) ""))
-  (let ((start earwig--stream-segment-start)
-        (file (expand-file-name (format "segment%03d.wav" (cl-incf earwig--stream-count))
-                                earwig--stream-dir)))
+  (let* ((start earwig--stream-segment-start)
+         (file (expand-file-name (format "segment%03d.wav" (cl-incf earwig--stream-count))
+                                 earwig--stream-dir))
+         (sent (unless raw (earwig--stream-trim start end))))
+    (earwig--log "segment" "cut %s %s%s, %s%s"
+                 (earwig--log-range start end) (or why "")
+                 (if (assoc start earwig--stream-commands)
+                     " (a command after the wake word)" "")
+                 (if (earwig--stream-vad-p)
+                     "speech told by Pincer's VAD"
+                   (format "noise %s"
+                           (let ((noise (earwig--stream-noise)))
+                             (if noise (round noise) "unknown"))))
+                 (cond (raw (format ", kept as heard: %S" raw))
+                       ((equal sent (cons start end)) "")
+                       (t (format ", sent %s" (earwig--log-range (car sent) (cdr sent))))))
     (if raw
         (setq file nil
               earwig--stream-heard (cons (cons start raw) earwig--stream-heard))
-      (earwig--stream-write-wav file start end))
+      (earwig--stream-write-wav file (car sent) (cdr sent))
+      (push (cons file (car sent)) earwig--stream-sent-from))
     (setq earwig--stream-queue (append earwig--stream-queue (list (cons file start)))
           earwig--stream-segment-start end
           earwig--stream-speech nil
@@ -666,7 +840,10 @@ run for this one."
   "Send the next queued segment, or finish once everything is inserted."
   (unless earwig--stream-curl
     (pcase-let* ((entry (pop earwig--stream-queue))
-                 (`(,file . ,start) entry))
+                 (`(,file . ,start) entry)
+                 ;; The audio sent, for the log
+                 (from (or (cdr (assoc file earwig--stream-sent-from)) start)))
+      (setq earwig--stream-sent-from (assoc-delete-all file earwig--stream-sent-from))
       (cond
        ;; Transcribed already
        ((and entry (null file))
@@ -676,8 +853,8 @@ run for this one."
        ;; Too short to hold a word
        ((and file (< (file-attribute-size (file-attributes file)) (+ 44 3200)))
         (earwig--log "segment" "dropped %s: too short to hold a word"
-                     (earwig--log-range start (+ start (file-attribute-size (file-attributes file))
-                                                 -44)))
+                     (earwig--log-range from (+ from (file-attribute-size (file-attributes file))
+                                                -44)))
         (delete-file file)
         (setq earwig--stream-commands (assoc-delete-all start earwig--stream-commands))
         (earwig--stream-provisional-done start)
@@ -686,7 +863,7 @@ run for this one."
         (earwig--stream-request
          file (lambda (ok output) (earwig--stream-transcribed ok output start))
          (format "segment %s" (earwig--log-range
-                               start (+ start (file-attribute-size (file-attributes file)) -44)))))
+                               from (+ from (file-attribute-size (file-attributes file)) -44)))))
        ((and (not (earwig-stream-recording-p)) earwig--stream-dir)
         (earwig--stream-finish))))))
 
@@ -740,7 +917,8 @@ run for this one."
                             (max earwig-stream-provisional-share 0.01))))))
       (let ((file (expand-file-name "provisional.wav" earwig--stream-dir))
             (start earwig--stream-segment-start))
-        (earwig--stream-write-wav file start end)
+        (pcase-let ((`(,beg . ,stop) (earwig--stream-trim start end)))
+          (earwig--stream-write-wav file beg stop))
         (setq earwig--stream-provisional-time (float-time)
               earwig--stream-provisional-end end)
         (earwig--stream-request
@@ -942,12 +1120,15 @@ long it's been quiet since, is told from the levels measured."
           earwig--stream-speech nil
           earwig--stream-quiet 0
           earwig--stream-loud 0)
-    ;; Oldest first, as they were measured
-    (cl-loop for level in (reverse recent)
-             for i downfrom (1- (length recent))
-             do (earwig--stream-frame level noise
-                                      (- earwig--stream-read
-                                         (* i earwig--stream-frame-bytes))))))
+    (if (earwig--stream-vad-p)
+        (earwig--stream-vad-frame (earwig--vad-spans earwig--stream-process)
+                                  (max end earwig--stream-read))
+      ;; Oldest first, as they were measured
+      (cl-loop for level in (reverse recent)
+               for i downfrom (1- (length recent))
+               do (earwig--stream-frame level noise
+                                        (- earwig--stream-read
+                                           (* i earwig--stream-frame-bytes)))))))
 
 (defun earwig--stream-flush (&optional key)
   "Insert the provisional text shown as its segment's final text.
@@ -1071,24 +1252,27 @@ without being transcribed again."
 That's FRAMES loud frames in a row, by default
 `earwig-stream-speech-onset''s worth; with 1, any loud frame.  Also
 non-nil when that can't be told, as the levels kept don't reach back
-to BEG."
+to BEG.  With Pincer's VAD, speech it told, whatever FRAMES."
   (let ((noise (earwig--stream-noise))
         (frames (or frames (earwig--stream-onset-frames)))
         (run 0)
         (oldest earwig--stream-read))
-    (or (null noise)
-        (cl-loop for level in earwig--stream-levels
-                 for frame-end downfrom earwig--stream-read by earwig--stream-frame-bytes
-                 while (> frame-end beg)
-                 do (setq oldest (- frame-end earwig--stream-frame-bytes))
-                 thereis (when (< oldest end)
-                           (if (> level (* earwig-stream-speech-ratio noise))
-                               (>= (cl-incf run) frames)
-                             (setq run 0)
-                             nil)))
-        (> oldest beg))))
+    (if (earwig--stream-vad-p)
+        (and (earwig--vad-speech-between (earwig--vad-spans earwig--stream-process) beg end)
+             t)
+      (or (null noise)
+          (cl-loop for level in earwig--stream-levels
+                   for frame-end downfrom earwig--stream-read by earwig--stream-frame-bytes
+                   while (> frame-end beg)
+                   do (setq oldest (- frame-end earwig--stream-frame-bytes))
+                   thereis (when (< oldest end)
+                             (if (> level (* earwig-stream-speech-ratio noise))
+                                 (>= (cl-incf run) frames)
+                               (setq run 0)
+                               nil)))
+          (> oldest beg)))))
 
-(defun earwig--stream-wake-cut (pos)
+(defun earwig--stream-wake-cut (pos &optional speech)
   "Return where to cut the dictation for the wake word Pincer heard at byte POS.
 In the middle of the last pause before it, of `earwig--stream-wake-gap'
 seconds of quiet at least, ending `earwig--stream-wake-length' seconds
@@ -1096,13 +1280,19 @@ before POS.  Without one in the segment being spoken, at its start: the
 whole segment is then the command, and its text is split at the wake
 word (`earwig--stream-woken-split').  Not in the middle of speech, as
 Orukeet transcribes both halves of a word cut in two badly, and the
-wake word with them."
+wake word with them.  With Pincer's VAD, in the middle of the pause
+before the speech the wake word is in, which starts at SPEECH, as
+Pincer says (`earwig--stream-vad-wake-cut')."
   (let ((noise (earwig--stream-noise))
         (limit (- pos (* 2 (round (* earwig--stream-wake-length 16000)))))
         (gap (* 2 (round (* earwig--stream-wake-gap 16000))))
         (start earwig--stream-segment-start))
-    (if (null noise)
-        start
+    (cond
+     ((earwig--stream-vad-p)
+      (earwig--stream-vad-wake-cut pos speech))
+     ((null noise)
+      start)
+     (t
       (catch 'cut
         (let ((frame-end earwig--stream-read)
               (quiet-end nil))
@@ -1119,9 +1309,36 @@ wake word with them."
                   (throw 'cut (/ (+ frame-end quiet-end) 2)))
                 (setq quiet-end nil))
               (setq frame-end frame-start)))
-          start)))))
+          start))))))
 
-(defun earwig-stream-wake (pos)
+(defun earwig--stream-vad-wake-cut (pos speech)
+  "Return where to cut the dictation for the wake word heard at byte POS.
+With Pincer's VAD: in the middle of the pause before the speech the
+wake word is in, which starts at byte SPEECH, as Pincer says; nil to
+find it in the speech it told, going on at POS or ended up to half a
+second before.  At the start of the segment being spoken if that speech
+began before it: what was said before the wake word, without a pause,
+is then split from the command by its text."
+  (let* ((spans (earwig--vad-spans earwig--stream-process))
+         (start earwig--stream-segment-start)
+         (from (or speech
+                   (car (seq-find (lambda (span)
+                                    (and (< (car span) pos)
+                                         (or (null (nth 1 span))
+                                             (>= (nth 1 span) (- pos 16000)))))
+                                  spans))
+                   (- pos (* 2 (round (* earwig--stream-wake-length 16000))))))
+         ;; Where the speech before it ends
+         (before (seq-reduce (lambda (before span)
+                               (if (and (nth 1 span) (<= (nth 1 span) from))
+                                   (max before (nth 1 span))
+                                 before))
+                             spans start)))
+    (if (<= from start)
+        start
+      (earwig--even (/ (+ before from) 2)))))
+
+(defun earwig-stream-wake (pos &optional speech)
   "Pincer heard its wake word at byte POS of the recording: a command starts.
 The segment being spoken becomes a command (see
 `earwig--stream-commands'), which ends at a command pause
@@ -1133,12 +1350,13 @@ and goes in before the command runs, as its provisional text if
 Otherwise what's said before the wake word goes in as dictation once
 the command's text is in (`earwig--stream-woken-split').  Said during a
 command, the wake word starts the next one, see
-`earwig-repeated-wake-word'."
+`earwig-repeated-wake-word'.  SPEECH is where the speech the wake word
+is in starts, as Pincer's VAD tells it, if it does."
   (when (and earwig--stream-dir (earwig-stream-recording-p))
     ;; Have the levels up to where it was heard
     (earwig--stream-measure)
     (let* ((start earwig--stream-segment-start)
-           (cut (earwig--stream-wake-cut pos))
+           (cut (earwig--stream-wake-cut pos speech))
            (command (or (earwig--stream-command-segment-p)
                         (and (eql earwig--stream-provisional-for start)
                              (eq earwig--command-heard t)))))
@@ -1513,6 +1731,7 @@ unless point had moved.  Point follows the text."
   (remove-hook 'pre-command-hook #'earwig--stream-flush-on-key)
   (remove-hook 'post-command-hook #'earwig--stream-point-moved)
   (setq earwig--stream-dir nil
+        earwig--stream-sent-from nil
         earwig--stream-flushed nil
         earwig--stream-heard nil
         earwig--stream-commands nil
