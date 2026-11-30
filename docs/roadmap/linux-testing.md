@@ -51,7 +51,6 @@ What the Linux branch does, and so what to check:
 |------|-----------------|-------|
 | Audio driver | `earwig-audio-driver` `auto`: pulseaudio if sox has it (from `sox -h`, "AUDIO DEVICE DRIVERS:") and `$PULSE_SERVER` or `$XDG_RUNTIME_DIR/pulse/native` exists; alsa otherwise | `earwig--audio-driver`, `earwig--pulse-server-p` |
 | PulseAudio latency | sox runs as `env PULSE_LATENCY_MSEC=30 sox …` (`earwig-pulse-latency`, nil for libpulse's default). 30 ms is a guess, not measured | `earwig--sox-program` |
-| ffmpeg | `-f pulse` if a sound server runs, else `-f alsa`; the device is `earwig-input-device` as it is | `earwig--ffmpeg-input-format`, `earwig--ffmpeg-input-device` |
 | Stopping a recorder | SIGINT (`interrupt-process`), as on macOS; env replaces itself with sox, so sox gets it | `earwig--stop-recorder` |
 | Stopping the server | SIGINT, then `delete-process` after `earwig-speech-server-stop-timeout` | `earwig--interrupt-server`, `earwig-speech-server-stop` |
 | Microphones | `pactl list short sources`, without `.monitor` sources, with pulseaudio; `arecord -L`, without `null`, with alsa | `earwig--input-devices` |
@@ -123,10 +122,7 @@ the sox version, and `sox -h | grep DRIVERS`.
 3. A command with F8 ("what can I say"). This records in one piece (`earwig--record`), with sox
    writing a WAV it stops with SIGINT. Check the transcription is complete.
 4. `(setq earwig-streaming nil)`, then dictate. Same path as 3.
-5. `(setq earwig-recorder 'ffmpeg)`, then dictate. ffmpeg records with `-f pulse -i default`
-   (`earwig--record-command`), and its exit status 255 on SIGINT counts as stopped, not failed.
-   Note how much of the start is lost; on macOS it's about a second.
-6. Set `earwig-input-device` to a PulseAudio source name from the check, then to an ALSA name
+5. Set `earwig-input-device` to a PulseAudio source name from the check, then to an ALSA name
    (`hw:CARD=…,DEV=0`) with the alsa driver. Both should record.
 
 ### 4. Keys and push-to-talk
@@ -171,8 +167,7 @@ Other platforms are on the roadmap." It said:
 
 **Requirements.** `- macOS or Linux` in place of `- macOS`, and the sox line:
 
-> - sox (recommended) for recording, on Linux with its pulseaudio or alsa driver; or ffmpeg (which
->   doesn't support streaming though)
+> - A recorder: sox, on Linux with its pulseaudio or alsa driver, or Pincer (experimental)
 
 **Setup, step 1 (Tools).** The install commands, with comments naming the system:
 
@@ -180,12 +175,6 @@ Other platforms are on the roadmap." It said:
 brew install sox                                             # macOS
 sudo apt install sox libsox-fmt-pulse libsox-fmt-alsa curl   # Debian, Ubuntu
 sudo dnf install sox curl                                    # Fedora
-```
-
-```sh
-brew install ffmpeg                                      # macOS
-sudo apt install ffmpeg curl                             # Debian, Ubuntu
-sudo dnf install ffmpeg-free curl                        # Fedora, or ffmpeg from RPM Fusion
 ```
 
 **Setup, step 2 (The speech server).** Starting the server outside Emacs: "at login with launchd

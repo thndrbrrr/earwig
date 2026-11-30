@@ -68,7 +68,7 @@
 ;; Here as well as by its cookie, for Earwig loaded from a checkout,
 ;; whose autoloads nothing generates
 (autoload 'earwig-listen-mode "earwig-pincer"
-  "Listen for a wake word, and give the voice command said after it." t)
+  "Hands-free mode: give voice commands after a wake word, without a key." t)
 ;; What the `pincer' recorder and wake-word commands need
 (autoload 'earwig-pincer-record "earwig-pincer")
 (autoload 'earwig-pincer-ensure "earwig-pincer")
@@ -92,16 +92,20 @@ devices there are."
   :type '(choice (const :tag "System default" "default") (string :tag "Device name")))
 
 (defcustom earwig-recorder 'auto
-  "Recorder for dictation and commands: `sox', `ffmpeg', `pincer' or `auto'.
-`auto' uses sox if it's installed (it starts capturing much sooner,
-and only it can stream, see `earwig-streaming'), ffmpeg otherwise.
+  "Recorder for dictation and commands: `auto', `pincer' or `sox'.
 `pincer' is Pincer, the helper that listens for a wake word
-(experimental, earwig-pincer.el): it runs while `earwig-mode' is on,
+\(experimental, earwig-pincer.el): it runs while `earwig-mode' is on,
 keeping the microphone open, so recording starts at once, and from a
 moment before the key was pressed (`earwig-pincer-key-pre-roll').  It
-streams too.  It needs `earwig-pincer-command'."
-  :type '(choice (const auto) (const sox) (const ffmpeg)
-                 (const :tag "Pincer (experimental)" pincer)))
+needs `earwig-pincer-command'.  `sox' opens the microphone only while
+it records, and loses a fraction of a second at the start.  Both
+stream (`earwig-streaming').
+
+`auto' uses Pincer once `earwig-pincer-command' is set, and sox
+otherwise, or while Pincer is stopped (`earwig-pincer-stop')."
+  :type '(choice (const :tag "Pincer if it's set up, sox otherwise" auto)
+                 (const :tag "Pincer (experimental)" pincer)
+                 (const sox)))
 
 (defcustom earwig-recording-timeout 300
   "Seconds after which a recording transcribed when it stops stops by itself.
@@ -141,7 +145,7 @@ background noise as in streaming dictation, see
   "Seconds of silence that end a voice command that isn't complete yet.
 As \"go to line\" before its number: somewhat longer than
 `earwig-command-pause', so there's time to finish it.  While
-dictating without Pincer listening (`earwig-listen-mode'), Earwig
+dictating outside hands-free mode (`earwig-listen-mode'), Earwig
 only knows you gave a command from what's transcribed, and the wake
 word may just be part of a sentence; so there it doesn't wait this
 long, and the command ends like dictation until it's complete.  nil
@@ -280,11 +284,32 @@ that of provisional text for a command given while dictating, unless
 (defvar earwig--record-start nil
   "Time the current recording's recorder process was started.")
 
+(defvar earwig-pincer-command)
+(defvar earwig-pincer--stopped)
+
 (defun earwig--recorder ()
-  "Return the recorder to use, `sox' or `ffmpeg', per `earwig-recorder'."
+  "Return the recorder to use, `pincer' or `sox', per `earwig-recorder'."
   (if (eq earwig-recorder 'auto)
-      (if (executable-find "sox") 'sox 'ffmpeg)
+      (if (and (bound-and-true-p earwig-pincer-command)
+               (not (bound-and-true-p earwig-pincer--stopped)))
+          'pincer
+        'sox)
     earwig-recorder))
+
+(defun earwig--recorder-ensure ()
+  "Have the recorder ready to record, or signal a user error saying why not.
+Pincer is started, and waited for, if need be."
+  (pcase (earwig--recorder)
+    ('pincer (earwig-pincer-ensure))
+    ('sox
+     (unless (executable-find "sox")
+       (if (eq earwig-recorder 'auto)
+           (user-error "Nothing to record with: set up Pincer (`earwig-pincer-command'), or install sox (%s)"
+                       (earwig--install-hint "sox"))
+         (user-error "sox isn't installed: %s" (earwig--install-hint "sox")))))
+    (recorder
+     (user-error "`earwig-recorder' can't be `%s': set it to `auto', `pincer' or `sox'"
+                 recorder))))
 
 (defvar earwig--record-process nil
   "The recorder of a recording transcribed when it stops.")
@@ -380,29 +405,20 @@ dictating, see `earwig--command-heard'."
   (force-mode-line-update t))
 
 (defun earwig--record-command (file)
-  "Return the command recording to the WAV FILE.
-sox loses ~0.1 s at the start, where ffmpeg's AVFoundation input on
-macOS loses about a second even with probing cut to the minimum.
-Either way the recorder prints progress that tells
+  "Return the sox command recording to the WAV FILE.
+sox loses ~0.1 s at the start.  It prints progress that tells
 `earwig--recorder-filter' when audio flows."
   (let ((timeout (and earwig-recording-timeout
                       (number-to-string earwig-recording-timeout))))
-    (if (eq (earwig--recorder) 'sox)
-        `(,@(earwig--sox-program) "-S" "-V1" ,@(earwig--sox-input-args)
-          "-r" "16000" "-c" "1" "-b" "16" ,file
-          ,@(and timeout (list "trim" "0" timeout)))
-      `("ffmpeg" "-probesize" "32" "-analyzeduration" "0" "-fflags" "nobuffer"
-        "-progress" "pipe:1" "-stats_period" "0.1" "-nostats"
-        "-f" ,(earwig--ffmpeg-input-format) "-i" ,(earwig--ffmpeg-input-device)
-        ,@(and timeout (list "-t" timeout))
-        "-ar" "16000" "-ac" "1" "-y" ,file))))
+    `(,@(earwig--sox-program) "-S" "-V1" ,@(earwig--sox-input-args)
+      "-r" "16000" "-c" "1" "-b" "16" ,file
+      ,@(and timeout (list "trim" "0" timeout)))))
 
 (defun earwig--audio-reported-p (output)
-  "Non-nil if recorder progress OUTPUT reports any audio written.
-Matches sox's \"Out:979\" and ffmpeg's \"out_time_us=138313\"."
+  "Non-nil if sox's progress OUTPUT reports any audio written, as \"Out:979\"."
   (let ((start 0) found)
     (while (and (not found)
-                (string-match "\\(?:Out:\\|out_time_us=\\)\\([0-9.]+\\)" output start))
+                (string-match "Out:\\([0-9.]+\\)" output start))
       (setq found (> (string-to-number (match-string 1 output)) 0)
             start (match-end 0)))
     found))
@@ -451,7 +467,8 @@ on (earwig-pincer.el), and which stops at the pause after it."
         earwig--record-start (current-time)
         earwig--record-process
         (if (or wake (eq (earwig--recorder) 'pincer))
-            (earwig-pincer-record earwig--record-file 'wav #'earwig--record-sentinel wake)
+            (earwig-pincer-record earwig--record-file 'wav #'earwig--record-sentinel wake
+                                  earwig-recording-timeout)
           (let ((process-adaptive-read-buffering nil))
             (make-process :name "earwig-record"
                           :command (earwig--record-command earwig--record-file)
@@ -660,7 +677,7 @@ As a unibyte string, from its data chunk on; nil if there's none yet."
     (set-buffer-multibyte nil)
     (insert-file-contents-literally file)
     (goto-char (point-min))
-    ;; After the header: sox's is 44 bytes, ffmpeg's has more chunks
+    ;; After the header, from its data chunk on
     (when (search-forward "data" (min (point-max) 512) t)
       (let ((start (+ (point) 4)))
         (when (< start (point-max))
@@ -1018,27 +1035,10 @@ moves point along to its last character."
   (or (earwig-stream-recording-p)
       (process-live-p earwig--record-process)))
 
-(defvar earwig--stream-fallback-noted nil
-  "Non-nil once *Messages* says why dictation doesn't stream.")
-
 (defun earwig--stream-p (mode)
   "Non-nil if a recording for MODE should stream, see `earwig-streaming'.
-Commands never do, as they're only run once complete.  Streaming needs
-sox; with ffmpeg, dictation is transcribed when it stops instead, as
-*Messages* says once."
-  (and earwig-streaming
-       (eq mode 'dictate)
-       (or (memq (earwig--recorder) '(sox pincer))
-           (progn
-             (unless earwig--stream-fallback-noted
-               (setq earwig--stream-fallback-noted t)
-               (let ((inhibit-message t))
-                 (message "Earwig: streaming is off, as ffmpeg records; dictation is transcribed when you stop.  %s"
-                          (if (eq earwig-recorder 'ffmpeg)
-                              "For streaming, set `earwig-recorder' to `sox'"
-                            (format "For streaming, install sox (%s)"
-                                    (earwig--install-hint "sox"))))))
-             nil))))
+Commands never do, as they're only run once complete."
+  (and earwig-streaming (eq mode 'dictate)))
 
 (defun earwig--toggle-recording (mode)
   "Start recording for MODE (`dictate' or `command'), or stop recording."
@@ -1060,8 +1060,7 @@ sox; with ffmpeg, dictation is transcribed when it stops instead, as
                (not (earwig--terminal-p (current-buffer))))
       (user-error "Buffer is read-only, can't dictate here"))
     ;; Before anything is set up for the recording, as it may fail
-    (when (eq (earwig--recorder) 'pincer)
-      (earwig-pincer-ensure))
+    (earwig--recorder-ensure)
     (setq earwig--mode mode)
     (if (earwig--stream-p mode)
         (earwig-stream-start)

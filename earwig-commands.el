@@ -80,9 +80,9 @@ Dictation carries on around them: pause, say \"okay, scratch that\" or a
 chain such as \"okay, select last sentence and then cut that\", pause,
 and keep dictating, where point is then.  With `earwig-streaming' this
 works at every pause (see `earwig-dictation-pause'), otherwise only at
-the start of a recording; with Pincer listening (`earwig-listen-mode')
-and recording (`earwig-recorder'), at any moment, without a pause
-first.  The wake words are `earwig-wake-words'.  If no command matches,
+the start of a recording; in hands-free mode (`earwig-listen-mode'),
+with Pincer recording (`earwig-recorder'), at any moment, without a
+pause first.  The wake words are `earwig-wake-words'.  If no command matches,
 what was said is inserted as dictation, unless Pincer heard the wake
 word.  Recordings made with a command key are commands either way; nil
 makes a dictation key only ever dictate."

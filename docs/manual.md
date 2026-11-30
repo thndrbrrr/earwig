@@ -7,16 +7,18 @@ Earwig is made for writing structured text, prose and notes in Org and Markdown 
 ## Contents
 
 - [Recording](#recording)
+  - [Keys or hands-free](#keys-or-hands-free)
   - [Keys](#keys)
   - [Push-to-talk](#push-to-talk)
   - [Streaming and provisional text](#streaming-and-provisional-text)
+  - [Recording through Pincer (experimental)](#recording-through-pincer-experimental)
   - [Microphone and keyboard timing](#microphone-and-keyboard-timing)
   - [Checking the setup](#checking-the-setup)
 - [Voice commands](#voice-commands)
   - [How a command is recognized](#how-a-command-is-recognized)
   - [Several commands in a row](#several-commands-in-a-row)
   - [Commands while dictating](#commands-while-dictating)
-  - [Commands after a wake word (experimental)](#commands-after-a-wake-word-experimental)
+  - [Hands-free mode (experimental)](#hands-free-mode-experimental)
   - [Editing: a verb and a target](#editing-a-verb-and-a-target)
   - [Formatting](#formatting)
   - [Headings and lists (Org and Markdown)](#headings-and-lists-org-and-markdown)
@@ -39,6 +41,27 @@ Earwig is made for writing structured text, prose and notes in Org and Markdown 
 - [Source files](#source-files)
 
 ## Recording
+
+### Keys or hands-free
+
+There are two ways to have Earwig listen:
+
+- **With the keys**, always: tap a toggle key to start recording and tap it again to stop, or hold a push-to-talk key while you talk. sox is all it needs, and with sox the microphone is only open while you record.
+- **Hands-free** (experimental): with `earwig-listen-mode` on, Earwig listens all the time for a **wake word**, such as "hey Jarvis", and runs the command you say after it, without a key; "continue" and "stop dictation" start and end dictation the same way. This needs [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program that keeps the microphone open and spots the wake word on your computer. **Without Pincer there's no hands-free mode**; everything else works with sox alone. See [Hands-free mode](#hands-free-mode-experimental).
+
+The keys keep working in hands-free mode.
+
+|                                 | With the keys                                                     | Hands-free mode                                                       |
+|---------------------------------|-------------------------------------------------------------------|-----------------------------------------------------------------------|
+| Needs                           | sox, or Pincer                                                    | Pincer                                                                |
+| On with                         | `earwig-mode`                                                     | `earwig-listen-mode` (turns `earwig-mode` on too)                     |
+| Microphone                      | open while recording with sox; all the time when Pincer records   | open all the time                                                     |
+| A command                       | tap Cmd-f, say it, pause                                          | say the wake word and the command, pause                              |
+| Dictation                       | tap Cmd-d, or hold the space bar                                  | "hey Jarvis, continue …" (or "continue this sentence", …)             |
+| A command while dictating       | pause, then "okay" and the command                                | the wake word and the command, at any moment, when Pincer also records |
+| Ending dictation                | tap the key again, or "okay, stop dictation"                      | "hey Jarvis, stop dictation"                                          |
+
+**"okay" isn't a wake word in this sense.** While you dictate, Earwig looks for "okay" at the start of what it transcribes after a pause ([Commands while dictating](#commands-while-dictating)). That's part of dictation, works with sox alone, and only once a key has started dictation. A wake word is heard by Pincer in the sound itself, whether you're dictating or not. Both come from `earwig-wake-words`: in hands-free mode, set it to the words of Pincer's model, and those words then take the place of "okay" while dictating too.
 
 ### Keys
 
@@ -78,8 +101,21 @@ Any key can push to talk, and a key in both lists does either: tapped it toggles
 
 ### Streaming and provisional text
 
-- **Streaming** (`earwig-streaming`, on by default): text appears while you talk, provisional (grey, or blue for a command after "okay") until a pause, then final. It needs sox or Pincer (see [Recording through Pincer](#recording-through-pincer-experimental)); when ffmpeg records, dictation is transcribed when you stop instead, and *Messages* says so once.
+- **Streaming** (`earwig-streaming`, on by default): text appears while you talk, provisional (grey, or blue for a command after "okay") until a pause, then final. sox and Pincer both stream (see [Recording through Pincer](#recording-through-pincer-experimental)); with it off, dictation is transcribed when you stop.
 - **Typing over provisional text:** in dictation started with a tap, pressing a key while provisional text shows puts it in as it stands, and the key does what it does after it. Punctuation you type (`. , : ; ! ? … — – -`, in `earwig-stream-flush-punctuation`) replaces the period or comma the text ends with, so `,` after "Hello there." gives "Hello there,". Typed right after any dictation you haven't edited, streamed or not, it does the same. The space bar as a push-to-talk key does this too, so tapping it ends the segment with a space. What you say next is transcribed on its own. Dictation pushed to talk waits for the final text as usual, and so do the other voice keys, a click, and a command after "okay". `earwig-stream-flush-on-key` turns this off.
+
+### Recording through Pincer (experimental)
+
+[Pincer](https://github.com/thndrbrrr/earwig-pincer), the helper program [hands-free mode](#hands-free-mode-experimental) needs, can also record what you start with the keys, in place of sox. It does once `earwig-pincer-command` is set, hands-free mode on or not: `earwig-recorder` is `auto` by default, which records with Pincer then, and with sox otherwise. To have sox record while Pincer only listens:
+
+```elisp
+(setopt earwig-recorder 'sox)
+```
+
+- It runs while `earwig-mode` is on, keeping the microphone open, so recording starts the moment you press a key, where sox takes 0.2 to 0.5 s. It also keeps the audio from just before: a recording starts `earwig-pincer-key-pre-roll` seconds (0.25) before it was started, so a word begun as the key went down isn't cut.
+- It streams, as sox does, and records commands and dictation that doesn't stream.
+- It records `earwig-input-device`, as named in the system's sound settings; a change takes effect when Pincer next starts (turn `earwig-mode` off and on).
+- sox isn't needed then. With `auto`, it records while Pincer is stopped (`M-x earwig-pincer-stop`); `(setopt earwig-recorder 'pincer)` records only with Pincer. `M-x earwig-check-setup` checks whichever records.
 
 ### Microphone and keyboard timing
 
@@ -170,24 +206,24 @@ You never have to leave dictation to give a command, or a chain of them. While y
 
 > …and that's the plan. *(pause)* Okay, select last sentence and then format bold. *(pause)* Next, the budget…
 
-- This works at every pause (`earwig-dictation-pause`, 1.5 s by default), with any dictation key, tapped or held. It needs streaming; without it, only a recording that starts with "okay" is a command. With Pincer listening and recording, there's no need to pause first: see [Commands after a wake word](#commands-after-a-wake-word-experimental).
+- This works at every pause (`earwig-dictation-pause`, 1.5 s by default), with any dictation key, tapped or held. It needs streaming; without it, only a recording that starts with "okay" is a command. In [hands-free mode](#hands-free-mode-experimental), with Pincer recording too, there's no need to pause before the wake word.
 - Once what you've said after "okay" is a complete command, it runs after `earwig-command-pause` (1.5 s) of silence, as its provisional text has it, without being transcribed again. While it isn't, it ends as dictation does, after `earwig-dictation-pause`, as "okay" may just begin a sentence. `(setopt earwig-wake-word-commands-end-at-pause nil)` has commands end as dictation always, transcribed once more before they run: a little slower, but heard more carefully.
 - As soon as Earwig hears "okay", the provisional text turns the color of CMD in the mode line (blue) instead of grey, so you can tell a command is coming, and the mode line shows ▶ CMD until the command has run and dictation carries on with ● REC. `earwig-provisional-command` gives the text a face of its own.
 - Provisional text starts with the icon from the mode line, where it will go: the red ● of REC for dictation, the blue ▶ of CMD for a command. For a command, ▶ takes the place of "okay", and goes between the commands, in place of "and then" too: "okay, select last sentence and then cut that" and "okay, select last sentence cut that" both show as "▶ select last sentence ▶ cut that". `earwig-recording-icon`, `earwig-command-icon` and `earwig-provisional-chain-mark` change them, in the mode line too; `earwig-provisional-icons` turns the icons off in provisional text.
 - To keep the buffer for dictation only, show commands in the echo area instead, as with a command key: `(setopt earwig-provisional-command-display 'echo-area)`.
-- If no command matches, what you said is inserted as dictation, "okay" and all; not after Pincer's wake word, which says so instead.
+- If no command matches, what you said is inserted as dictation, "okay" and all; not after the wake word in hands-free mode with Pincer recording, which says so instead.
 - What only writes forward, where you're dictating, needs no "okay": spoken punctuation, "new line", "new paragraph", and in Org and Markdown "new heading" and "new item" (see [Headings and lists](#headings-and-lists-org-and-markdown)). Everything that changes what's already there, moves, or runs something does.
 - Dictation follows point. After "okay, go to top", or after you click somewhere else, what you say next goes there, even mid-sentence. What you'd already said before you moved still goes where you said it, where its provisional text showed. Leaving evil's insert state, which moves point back a character, doesn't count as moving.
 - Each stretch of dictation between commands, or before you move, is one undo step, and it's what "scratch that" takes back.
-- The wake words are in `earwig-wake-words` ("okay" and "ok"), one or several, each one or more words. With Pincer listening, they're the words of its model instead, see below. To have a dictation key only ever dictate, turn it off: `(setopt earwig-wake-word-commands nil)`.
+- The wake words are in `earwig-wake-words` ("okay" and "ok"), one or several, each one or more words. In hands-free mode, they're the words of Pincer's model instead, see [Keys or hands-free](#keys-or-hands-free). To have a dictation key only ever dictate, turn it off: `(setopt earwig-wake-word-commands nil)`.
 
-### Commands after a wake word (experimental)
+### Hands-free mode (experimental)
 
-With `earwig-listen-mode`, the microphone stays open and a wake word gives a command without a key:
+In hands-free mode, a wake word gives a command without a key, as with a smart speaker:
 
 > Hey Jarvis, delete last word.
 
-The listening is done by [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program that listens for the wake word with openWakeWord, using a few percent of one core. The speech server only transcribes once it hears the wake word. Install it as its README says, then:
+It needs [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program that keeps the microphone open and listens for the wake word with openWakeWord, using a few percent of one core; the speech server only transcribes once it hears the wake word. Without Pincer, use the keys (see [Keys or hands-free](#keys-or-hands-free)). Install Pincer as its README says, then turn hands-free mode on with `earwig-listen-mode`:
 
 ```elisp
 (setopt earwig-pincer-command '("earwig-pincer" "--model" "hey_jarvis")
@@ -195,28 +231,17 @@ The listening is done by [Pincer](https://github.com/thndrbrrr/earwig-pincer), a
 (earwig-listen-mode 1)
 ```
 
-- `earwig-wake-words` are the wake words, as they're transcribed; set them to the words of Pincer's model, as above. They're the same words that give a command while dictating, so "okay" no longer does then. Earwig doesn't check that they match the model. Turning listen mode on says which words it listens for.
+Setting `earwig-pincer-command` also has Pincer record what you start with the keys, in place of sox; see [Recording through Pincer](#recording-through-pincer-experimental).
+
+- `earwig-wake-words` are the wake words, as they're transcribed; set them to the words of Pincer's model, as above. They're the same words that give a command while dictating, so "okay" no longer does then. Earwig doesn't check that they match the model. Turning hands-free mode on says which words it listens for.
 - Outside dictation, the command is recorded from 1.5 s before the wake word was heard (`earwig-pincer-pre-roll`), so the wake word and what follows are all there however quickly you say them; what was said before the wake word is dropped. It's then a command as one given with a command key: shown in the echo area as you say it, and run at the pause after it, once it's complete (`earwig-command-pause`, or `earwig-unfinished-command-pause` while it isn't). C-g cancels it.
-- While dictating, with Pincer as the recorder (below), the wake word gives a command at any moment, without a pause before it: "…and that's the plan hey Jarvis select last sentence format bold". What you said before the wake word goes in as dictation before the command runs, and the command shows in blue after it, as after "okay". Earwig tells them apart by the wake word in the transcription, so they're transcribed together, as Orukeet hears words best whole and in context. If it hears the wake word as something that sounds like it, as "sell the" for "Zelda", the commands the text ends with are the command, and the sound-alike is dropped. With a short pause before the wake word, the dictation is cut there and goes in at once, as its provisional text shows it if that covers all of it (`earwig-wake-word-keeps-provisional-text`). It runs at the pause after it, once complete, as heard; if it isn't complete, it waits `earwig-unfinished-command-pause` before trying. Anything that isn't a command after the wake word isn't dictated: Earwig says so. If the dictation before ran into the wake word, what's caught with the command still goes in as dictation.
+- While dictating, with Pincer as the recorder too (the default once it's set up), the wake word gives a command at any moment, without a pause before it: "…and that's the plan hey Jarvis select last sentence format bold". What you said before the wake word goes in as dictation before the command runs, and the command shows in blue after it, as after "okay". Earwig tells them apart by the wake word in the transcription, so they're transcribed together, as Orukeet hears words best whole and in context. If it hears the wake word as something that sounds like it, as "sell the" for "Zelda", the commands the text ends with are the command, and the sound-alike is dropped. With a short pause before the wake word, the dictation is cut there and goes in at once, as its provisional text shows it if that covers all of it (`earwig-wake-word-keeps-provisional-text`). It runs at the pause after it, once complete, as heard; if it isn't complete, it waits `earwig-unfinished-command-pause` before trying. Anything that isn't a command after the wake word isn't dictated: Earwig says so. If the dictation before ran into the wake word, what's caught with the command still goes in as dictation.
 - **Hands-free from start to end:** "hey Jarvis, continue this sentence" starts dictating there, and "hey Jarvis, stop dictation" ends it, after the rest of what you said has gone in; the wake word still works after that. See [Continuing somewhere else](#continuing-somewhere-else).
 - Say the wake word again during such a command to start the next one: the command said so far runs if it's complete and is dropped if it isn't, so you can start over after a slip. With `(setopt earwig-repeated-wake-word 'start-over)` it's always dropped.
-- With sox or ffmpeg recording, the wake word while dictating works as "okay" does, after a pause. While Earwig transcribes a recording that has stopped, it does nothing.
-- The microphone is open all the time, as the orange indicator on macOS shows. Turning `earwig-listen-mode` off closes it, unless Pincer is also the recorder (below); turning `earwig-mode` off always does, and turns listen mode off too. `M-x earwig-pincer-stop` stops Pincer and closes it even then, and Pincer stays stopped: with Pincer as the recorder, Earwig can't record until `M-x earwig-pincer-start` or listen mode starts it again, unless you set `earwig-recorder` to `sox` or `ffmpeg`. Pincer starts with `earwig-pincer-command` as it is then, so a new model or options take effect without restarting Emacs. Turning listen mode on turns `earwig-mode` on. Audio stays on your computer. A Bluetooth headset switches to its low-quality call profile while the microphone is open.
+- With sox recording your dictation (`earwig-recorder` set to `sox`), the wake word while dictating works as "okay" does, after a pause: Pincer hears it, but can't cut sox's recording there. While Earwig transcribes a recording that has stopped, it does nothing.
+- The microphone is open all the time, as the orange indicator on macOS shows. Turning `earwig-listen-mode` off closes it, unless Pincer is also the recorder; turning `earwig-mode` off always does, and turns hands-free mode off too. `M-x earwig-pincer-stop` stops Pincer and closes it even then, and Pincer stays stopped until `M-x earwig-pincer-start` or `earwig-listen-mode` starts it again. Meanwhile Earwig records with sox, with `earwig-recorder` set to `auto`; set to `pincer`, it can't record. Pincer starts with `earwig-pincer-command` as it is then, so a new model or options take effect without restarting Emacs. Turning hands-free mode on turns `earwig-mode` on. Audio stays on your computer. A Bluetooth headset switches to its low-quality call profile while the microphone is open.
 - The pre-trained models are English phrases such as "hey Jarvis" and "alexa"; a wake word of your own needs a model trained for it (`--model path/to/model.onnx`).
 - Starting Pincer says so in the echo area, with the whole command it runs. `M-x earwig-pincer-log` shows what it writes to stderr; with `earwig-log`, the JSON lines Earwig and Pincer send each other are in the log, see [The log](#the-log).
-
-#### Recording through Pincer (experimental)
-
-Pincer can also record everything, in place of sox, wake word or not:
-
-```elisp
-(setopt earwig-recorder 'pincer)
-```
-
-- It runs while `earwig-mode` is on, keeping the microphone open, so recording starts the moment you press a key, where sox takes 0.2 to 0.5 s. It also keeps the audio from just before: a recording starts `earwig-pincer-key-pre-roll` seconds (0.25) before it was started, so a word begun as the key went down isn't cut.
-- It streams, as sox does, and records commands and dictation that doesn't stream.
-- It records `earwig-input-device`, as named in the system's sound settings; a change takes effect when Pincer next starts (turn `earwig-mode` off and on).
-- sox and ffmpeg are untouched: set `earwig-recorder` back to use them. `M-x earwig-check-setup` checks whichever is chosen.
 
 ### Editing: a verb and a target
 
@@ -719,19 +744,23 @@ Helpers:
 All options live under `M-x customize-group RET earwig RET`, the speech server, streaming and hold timing in subgroups.
 
 - **`earwig-input-device`** – The microphone to record from (`"default"`: the one chosen in the system's sound settings), named as the audio driver names it.
-- **`earwig-recorder`** – `sox`, `ffmpeg`, or `auto` (sox if it's installed), for dictation and commands.
+- **`earwig-recorder`** – `auto` (Pincer once `earwig-pincer-command` is set and it isn't stopped, sox otherwise), `pincer` or `sox`, for dictation and commands.
 - **`earwig-recording-timeout`** – Seconds after which a recording that isn't streamed, a command or dictation without streaming, stops by itself (300; nil for no limit).
 - **`earwig-audio-driver`**, **`earwig-pulse-latency`** – The driver sox records through (`auto`: coreaudio on macOS), and with PulseAudio, how much audio it hands sox at a time.
 - **`earwig-toggle-keys`**, **`earwig-correct-keys`** – The keys of `earwig-mode` that toggle recording when tapped, and those that correct.
 - **`earwig-push-to-talk`**, **`earwig-push-to-talk-keys`** – Whether there's push-to-talk (off by default), and the keys that record while held (the space bar).
 - **`earwig-wake-word-commands`**, **`earwig-wake-words`** – Whether you can give commands while dictating by saying "okay" first (on by default), and the words for that, also those Pincer listens for.
 - **`earwig-wake-word-commands-end-at-pause`** – Whether a command after "okay" while dictating runs at `earwig-command-pause` once complete, as heard (on), or ends as dictation and is transcribed again.
-- **`earwig-wake-word-keeps-provisional-text`**, **`earwig-repeated-wake-word`** – With Pincer listening while you dictate: whether the dictation the wake word interrupts goes in as its provisional text showed it (on), and what saying the wake word again during a command does (`next-command`, or `start-over`).
+- **`earwig-listen-mode`** – Hands-free mode (experimental): commands, and starting and ending dictation, after a wake word, without a key. Needs Pincer.
+- **`earwig-pincer-command`** – How to start Pincer, for hands-free mode; once set, Pincer records what the keys start too, with `earwig-recorder` `auto`.
+- **`earwig-pincer-pre-roll`**, **`earwig-pincer-key-pre-roll`** – How far back Pincer's recording of a command after the wake word starts (1.5 s before it was heard), and of a recording started with a key (0.25 s).
+- **`earwig-wake-word-keeps-provisional-text`**, **`earwig-repeated-wake-word`** – In hands-free mode, while you dictate with Pincer recording: whether the dictation the wake word interrupts goes in as its provisional text showed it (on), and what saying the wake word again during a command does (`next-command`, or `start-over`).
 - **`earwig-chain-words`** – Words that can go between commands (`"and then"`). Commands are found without them too; with them, words that can't be checked, as "search" takes, end there. See [Several commands in a row](#several-commands-in-a-row).
 - **`earwig-cancel-words`** – Words that, said last, cancel a command (`"cancel"`, `"never mind"`).
 - **`earwig-command-pause`**, **`earwig-unfinished-command-pause`** – Seconds of silence after a complete voice command before it runs, however it was started (1.5), and that end one that isn't complete yet (3; nil to wait for the key).
 - **`earwig-command-key-stops-at-pause`** – Whether a command started with a tap of a command key stops at the pause after it (on; nil: only the key stops it).
 - **`earwig-dictation-pause`** – Seconds of silence that end a stretch of dictation (1.5).
+- **`earwig-dictation-silence-timeout`** – Seconds without speech after which dictation stops by itself (120; nil to stop it only with its key or by voice). As long as you keep talking, it goes on; not while a push-to-talk key is held.
 - **`earwig-command-preview`**, **`earwig-provisional-command-display`** – Whether a command said with a command key shows in the echo area as you say it (on), and whether a command given while dictating shows in the buffer (the default) or the echo area.
 - **`earwig-flash`**, **`earwig-flash-duration`** – Whether the text a command put in, moved or wrapped flashes, so you see where it went (on), and for how long (1.5 s). "where is TARGET" flashes either way.
 - **`earwig-dash`** – The dash "wrap TARGET in dashes" puts on either side, with its spaces (`" — "`).
@@ -742,7 +771,7 @@ All options live under `M-x customize-group RET earwig RET`, the speech server, 
 - **`earwig-curly-quotes`** – Whether dictated quotes and apostrophes are curly: where `electric-quote-mode` is on (the default), everywhere, or nowhere.
 - **`earwig-dictation-structure`** – Headings and list items said in dictation.
 - **`earwig-format-markup`** – The markup "format STYLE" uses in each major mode.
-- **`earwig-streaming`** and **`earwig-stream-*`** – Streaming (on by default; needs sox, and with ffmpeg dictation is transcribed when you stop, as *Messages* notes once): how loud and how long a sound must be to count as speech (`-speech-ratio`, `-speech-onset`, `-noise-floor`), provisional text and how much of the server's time it may take (`-provisional`, `-provisional-interval`, `-provisional-share`), the longest segment (`-max-segment`), and typing over provisional text (`-flush-on-key`, `-flush-punctuation`).
+- **`earwig-streaming`** and **`earwig-stream-*`** – Streaming (on by default): how loud and how long a sound must be to count as speech (`-speech-ratio`, `-speech-onset`, `-noise-floor`), provisional text and how much of the server's time it may take (`-provisional`, `-provisional-interval`, `-provisional-share`), the longest segment (`-max-segment`), and typing over provisional text (`-flush-on-key`, `-flush-punctuation`).
 - **`earwig-hold-*`** – Telling a held key, push-to-talk, from a tap; `earwig-hold-debug` logs the key repeat intervals.
 - **Faces and icons** – `earwig-mode-line-recording` (red), `earwig-mode-line-command` (blue) and `earwig-mode-line-transcribing` for REC, CMD and STT in the mode line, and their icons ● and ▶ (`earwig-recording-icon`, `earwig-command-icon`), also before provisional text (`earwig-provisional-icons`), with `earwig-provisional-chain-mark` between chained commands; `earwig-provisional` for provisional text, `earwig-provisional-command` for that of a command said while dictating (unset, it takes the color of CMD), and `earwig-flash` for text that flashes.
 - **`earwig-speech-server-base-url`**, **`earwig-speech-server-model`** – The address of the speech server Earwig sends recordings to, and the model name it asks for.
@@ -759,7 +788,7 @@ Run `M-x earwig-check-setup` first. Beyond what it finds:
 | Symptom                                                              | Likely cause, and what to do                                                                                                                                                                                                       |
 |----------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Recording shows, but no text ever comes                              | The server isn't running: `M-x earwig-speech-server-start`; `M-x earwig-speech-server-log` shows its output                                                                                                                        |
-| The first words are cut off                                          | ffmpeg as the recorder: install sox, or with ffmpeg, wait a second before speaking                                                                                                                                                 |
+| The first words are cut off                                          | sox takes a moment to open the microphone: wait a beat after the key, or record with Pincer, which keeps it open and records from just before the key                                                                            |
 | Holding the space bar only types spaces                              | `earwig-push-to-talk` is off, or the key doesn't repeat (press and hold, see [Microphone and keyboard timing](#microphone-and-keyboard-timing)), or repeats more slowly than `earwig-hold-*` expect: set `(setq earwig-hold-debug t)` to log the intervals to *Messages* |
 | A spoken quote, punctuation or command is ignored or comes out wrong | Orukeet may have misheard it, or put punctuation in it: turn on `earwig-log` to see what it wrote, and add a correction for a mishearing that recurs                                              |
 | Dictation stops while the key is still held                          | Repeats arrive further apart than `earwig-hold-release-delay`                                                                                                                                                                      |
@@ -796,6 +825,6 @@ Run `M-x earwig-check-setup` first. Beyond what it finds:
 - `earwig-stream.el`: streaming dictation and provisional text
 - `earwig-hold.el`: tap versus hold, and push-to-talk
 - `earwig-check.el`: `M-x earwig-check-setup`
-- `earwig-pincer.el`: commands after a wake word, and recording, with Pincer, the helper that listens for it (experimental)
+- `earwig-pincer.el`: hands-free mode, commands after a wake word, and recording through Pincer, the helper that listens for it (experimental)
 - `docs/roadmap/`: what's planned
 - `test/earwig-test.el`: the tests

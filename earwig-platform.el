@@ -27,7 +27,7 @@
 ;; decided by `system-type', so the rest of it needn't know which one it
 ;; runs on:
 ;;
-;; - the audio driver and device sox and ffmpeg record from
+;; - the audio driver and device sox records from
 ;;   (`earwig-audio-driver'), and how a recorder is stopped;
 ;; - how a server started from Emacs is stopped;
 ;; - the default voice keys, as Cmd on a Mac is Super, a key the desktop
@@ -71,8 +71,8 @@ EXIT-STATUS is -1, and OUTPUT says why, if PROGRAM can't be run."
   "Audio driver sox records the microphone through.
 `auto' picks the one for this system: coreaudio on macOS; on Linux
 pulseaudio, which PipeWire serves too, if sox has it and a sound server
-is running, alsa otherwise.  ffmpeg, when it records, follows the same
-choice.  `earwig-check-setup' says whether sox has the driver."
+is running, alsa otherwise.  `earwig-check-setup' says whether sox has
+the driver.  Pincer doesn't use it: it records through PortAudio."
   :type '(choice (const :tag "The one for this system" auto)
                  (const coreaudio) (const pulseaudio) (const alsa)
                  (const waveaudio) (symbol :tag "Another sox driver"))
@@ -109,15 +109,14 @@ Nil if sox isn't installed.  Remembered until sox moves, or
       (when-let* ((runtime (getenv "XDG_RUNTIME_DIR")))
         (file-exists-p (expand-file-name "pulse/native" runtime)))))
 
-(defun earwig--default-audio-driver (&optional for-ffmpeg)
-  "Return the audio driver for this system, see `earwig-audio-driver'.
-With FOR-FFMPEG, PulseAudio doesn't depend on what sox has."
+(defun earwig--default-audio-driver ()
+  "Return the audio driver for this system, see `earwig-audio-driver'."
   (pcase system-type
     ('darwin 'coreaudio)
     ;; Windows: untested
     ('windows-nt 'waveaudio)
     (_ (if (and (earwig--pulse-server-p)
-                (or for-ffmpeg (memq 'pulseaudio (earwig--sox-drivers))))
+                (memq 'pulseaudio (earwig--sox-drivers)))
            'pulseaudio
          'alsa))))
 
@@ -139,25 +138,6 @@ place, so stopping the process stops sox."
 (defun earwig--sox-input-args ()
   "Return the sox arguments that record from `earwig-input-device'."
   (list "-t" (symbol-name (earwig--audio-driver)) earwig-input-device))
-
-(defun earwig--ffmpeg-input-format ()
-  "Return the ffmpeg input format for the audio driver, see `earwig-audio-driver'."
-  (pcase (if (eq earwig-audio-driver 'auto)
-             (earwig--default-audio-driver t)
-           earwig-audio-driver)
-    ('coreaudio "avfoundation")
-    ('pulseaudio "pulse")
-    ;; Windows: untested
-    ('waveaudio "dshow")
-    (driver (symbol-name driver))))
-
-(defun earwig--ffmpeg-input-device ()
-  "Return `earwig-input-device' as ffmpeg's input format names it."
-  (pcase (earwig--ffmpeg-input-format)
-    ("avfoundation" (concat ":" earwig-input-device))
-    ;; Windows: untested, and DirectShow has no "default" device
-    ("dshow" (concat "audio=" earwig-input-device))
-    (_ earwig-input-device)))
 
 (defun earwig--stop-recorder (proc)
   "Stop the recorder PROC, so it finishes what it's writing.
@@ -183,8 +163,6 @@ stopped, see `earwig--stop-recorder'."
   (or (string-prefix-p "finished" event)
       (and proc (process-get proc 'earwig-stop) (string-prefix-p "deleted" event))
       (string-prefix-p "interrupt" event)
-      ;; ffmpeg's exit status once interrupted
-      (string-prefix-p "exited abnormally with code 255" event)
       ;; Windows: untested, see `earwig--stop-recorder'
       (and (eq system-type 'windows-nt)
            (or (string-prefix-p "killed" event)

@@ -2020,19 +2020,15 @@ of commands run, the last first."
     (cl-letf (((symbol-function 'earwig--sox-drivers) (lambda () drivers))
               ((symbol-function 'earwig--pulse-server-p) (lambda () pulse)))
       (let ((system-type 'darwin))
-        (should (eq (earwig--audio-driver) 'coreaudio))
-        (should (equal (earwig--ffmpeg-input-format) "avfoundation")))
+        (should (eq (earwig--audio-driver) 'coreaudio)))
       (let ((system-type 'gnu/linux))
         (should (eq (earwig--audio-driver) 'pulseaudio))
-        (should (equal (earwig--ffmpeg-input-format) "pulse"))
         ;; No sound server: ALSA
         (setq pulse nil)
         (should (eq (earwig--audio-driver) 'alsa))
-        (should (equal (earwig--ffmpeg-input-format) "alsa"))
-        ;; A sox without PulseAudio: ALSA for it, but ffmpeg has its own
+        ;; A sox without PulseAudio: ALSA
         (setq pulse t drivers '(alsa))
         (should (eq (earwig--audio-driver) 'alsa))
-        (should (equal (earwig--ffmpeg-input-format) "pulse"))
         ;; Chosen
         (let ((earwig-audio-driver 'pulseaudio))
           (should (eq (earwig--audio-driver) 'pulseaudio)))))))
@@ -2069,30 +2065,18 @@ of commands run, the last first."
       (let ((earwig-recording-timeout 300))
         (should (equal (last (earwig--record-command "/tmp/out.wav") 3)
                        '("trim" "0" "300"))))
-      ;; ffmpeg, with PulseAudio's input format
-      (let ((earwig-recorder 'ffmpeg))
-        (should (equal (earwig--record-command "/tmp/out.wav")
-                       '("ffmpeg" "-probesize" "32" "-analyzeduration" "0" "-fflags" "nobuffer"
-                         "-progress" "pipe:1" "-stats_period" "0.1" "-nostats"
-                         "-f" "pulse" "-i" "default"
-                         "-ar" "16000" "-ac" "1" "-y" "/tmp/out.wav"))))
       ;; PulseAudio's own latency
       (let ((earwig-pulse-latency nil))
         (should (equal (seq-take (earwig--stream-command) 2) '("sox" "-S"))))
       ;; ALSA, with a device of its own
       (let ((earwig-audio-driver 'alsa)
             (earwig-input-device "hw:CARD=PCH,DEV=0"))
-        (should (equal (seq-take (earwig--stream-command) 7)
-                       '("sox" "-S" "-V1" "--buffer" "1920" "-t" "alsa")))
-        (should (equal (earwig--ffmpeg-input-device) "hw:CARD=PCH,DEV=0"))))
+        (should (equal (seq-take (earwig--stream-command) 8)
+                       '("sox" "-S" "-V1" "--buffer" "1920" "-t" "alsa" "hw:CARD=PCH,DEV=0")))))
     (let ((system-type 'darwin)
           (earwig-audio-driver 'auto))
       (should (equal (seq-take (earwig--record-command "/tmp/out.wav") 6)
-                     '("sox" "-S" "-V1" "-t" "coreaudio" "default")))
-      (let ((earwig-recorder 'ffmpeg))
-        (should (equal (seq-take (member "-f" (earwig--record-command "/tmp/out.wav")) 4)
-                       '("-f" "avfoundation" "-i" ":default"))))
-      (should (equal (earwig--ffmpeg-input-device) ":default")))))
+                     '("sox" "-S" "-V1" "-t" "coreaudio" "default"))))))
 
 (ert-deftest earwig-test-record-runs ()
   "The Linux streaming command, through env, records with this sox.
@@ -2120,8 +2104,7 @@ From a file in place of the microphone."
   (let ((system-type 'gnu/linux))
     (should (earwig--recorder-stopped-p "interrupt\n"))
     (should (earwig--recorder-stopped-p "finished\n"))
-    ;; ffmpeg's, once interrupted
-    (should (earwig--recorder-stopped-p "exited abnormally with code 255\n"))
+    (should-not (earwig--recorder-stopped-p "exited abnormally with code 255\n"))
     (should-not (earwig--recorder-stopped-p "exited abnormally with code 2\n"))
     (should-not (earwig--recorder-stopped-p "killed\n")))
   (let ((system-type 'windows-nt))
@@ -2312,22 +2295,15 @@ hw:CARD=PCH,DEV=0
 
 ;;;; Streaming through the server
 
-(ert-deftest earwig-test-stream-fallback ()
-  (let ((earwig-streaming t)
-        (earwig--stream-fallback-noted nil)
-        (messages nil))
-    (cl-letf (((symbol-function 'message)
-               (lambda (format &rest args) (push (apply #'format format args) messages))))
-      (let ((earwig-recorder 'sox))
+(ert-deftest earwig-test-stream-p ()
+  "Dictation streams with either recorder; commands never do."
+  (dolist (recorder '(sox pincer))
+    (let ((earwig-recorder recorder))
+      (let ((earwig-streaming t))
         (should (earwig--stream-p 'dictate))
         (should-not (earwig--stream-p 'command)))
-      (should-not messages)
-      (let ((earwig-recorder 'ffmpeg))
-        (should-not (earwig--stream-p 'dictate))
-        (should-not (earwig--stream-p 'dictate))))
-    ;; Said once, with what streaming would take
-    (should (= (length messages) 1))
-    (should (string-match-p "streaming is off.*`earwig-recorder' to `sox'" (car messages)))))
+      (let ((earwig-streaming nil))
+        (should-not (earwig--stream-p 'dictate))))))
 
 (defun earwig-test-frames (&rest runs)
   "Return 16-bit samples for RUNS of (FRAMES . AMPLITUDE), 30 ms frames.
@@ -2843,7 +2819,7 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
        (should (equal (cl-remove-if-not (lambda (m) (string-match-p "Pincer stopped" m)) messages)
                       (list (concat "Pincer stopped, so Earwig can't record: "
                                     (earwig-pincer--stopped-hint)))))
-       (should (string-match-p "sox.* or .ffmpeg" (earwig-pincer--stopped-hint)))
+       (should (string-match-p ".auto. or .sox." (earwig-pincer--stopped-hint)))
        ;; It stays stopped, even as the recorder
        (earwig-pincer-update)
        (should (= started 0))
@@ -3219,6 +3195,54 @@ and functions run later in `earwig-test-later'."
     (setq earwig-test-later nil)
     (dolist (call later)
       (apply call))))
+
+(ert-deftest earwig-test-stream-silence-stop ()
+  "Dictation goes on while you talk, and stops once nothing is said for a while."
+  (with-temp-buffer
+    (set-window-buffer nil (current-buffer))
+    (earwig-test-stream-audio
+      (let ((earwig-dictation-silence-timeout 3)
+            (earwig-dictation-pause 0.6)
+            (earwig--stream-silence-stopped nil)
+            (earwig--stream-process (make-process :name "earwig-test-recorder" :command '("cat")
+                                                  :connection-type 'pipe :noquery t))
+            (stops 0)
+            (inhibit-message t))
+        (unwind-protect
+            (cl-letf (((symbol-function 'earwig--stop-recorder) (lambda (_) (cl-incf stops))))
+              ;; Talking on and off, for longer than the timeout
+              (dotimes (_ 3)
+                (earwig-test-say '(20 . 20) '(40 . 3000) '(60 . 20)))
+              (should (= stops 0))
+              ;; Then quiet: 3 s after the last speech, it stops, once
+              (earwig-test-say '(30 . 20))
+              (should (= stops 0))
+              (earwig-test-say '(10 . 20))
+              (should (= stops 1))
+              (earwig-test-say '(40 . 20))
+              (should (= stops 1))
+              ;; Not while pushed to talk, nor with the option off
+              (setq earwig--stream-silence-stopped nil)
+              (let ((earwig--stream-pushed-to-talk t))
+                (earwig-test-say '(40 . 20)))
+              (let ((earwig-dictation-silence-timeout nil))
+                (earwig-test-say '(40 . 20)))
+              (should (= stops 1)))
+          (delete-process earwig--stream-process))))))
+
+(ert-deftest earwig-test-pincer-record-timeout ()
+  "A recording through Pincer stops by itself only when given a timeout."
+  (let ((timers nil)
+        (earwig-pincer--timeout nil)
+        (earwig-pincer--recording nil))
+    (cl-letf (((symbol-function 'earwig-pincer-ensure) #'ignore)
+              ((symbol-function 'earwig-pincer--send) #'ignore)
+              ((symbol-function 'run-at-time)
+               (lambda (time &rest _) (push time timers) 'timer)))
+      (dolist (timeout '(nil 300))
+        (let ((proc (earwig-pincer-record "/tmp/earwig-test.raw" 'raw #'ignore nil timeout)))
+          (delete-process proc)))
+      (should (equal timers '(300))))))
 
 (ert-deftest earwig-test-stream-command-ends-at-pause ()
   "A command found by its wake word ends at the command pause once complete."
@@ -3721,14 +3745,62 @@ middle of speech."
         (cl-letf (((symbol-function 'earwig--check-level) (lambda (_) (car case))))
           (should (eq (car (car (earwig--check-microphone))) (cadr case))))))))
 
-(ert-deftest earwig-test-check-sox-hint ()
-  "With sox there, the check says to choose it, not to install it."
-  (cl-letf (((symbol-function 'executable-find) (lambda (program) (equal program "sox"))))
-    (should (equal (earwig--check-sox-hint) "set earwig-recorder to auto or sox")))
-  (let ((system-type 'darwin))
+(ert-deftest earwig-test-recorder-auto ()
+  "`auto' records with Pincer once it's set up and not stopped, with sox otherwise."
+  (let ((earwig-recorder 'auto)
+        (earwig-pincer-command nil)
+        (earwig-pincer--stopped nil))
+    (should (eq (earwig--recorder) 'sox))
+    (setq earwig-pincer-command '("earwig-pincer"))
+    (should (eq (earwig--recorder) 'pincer))
+    ;; Stopped by hand: sox meanwhile
+    (setq earwig-pincer--stopped t)
+    (should (eq (earwig--recorder) 'sox))
+    ;; Chosen, whatever is set up
+    (setq earwig-pincer--stopped nil)
+    (let ((earwig-recorder 'sox))
+      (should (eq (earwig--recorder) 'sox)))))
+
+(ert-deftest earwig-test-recorder-ensure ()
+  "Recording says what to install when there's nothing to record with."
+  (let ((system-type 'darwin)
+        (earwig-pincer-command nil)
+        (earwig-pincer--stopped nil))
     (cl-letf (((symbol-function 'executable-find) (lambda (program) (equal program "brew"))))
-      (should (equal (earwig--check-sox-hint)
-                     "brew install sox, with earwig-recorder auto or sox")))))
+      (let ((earwig-recorder 'auto))
+        (should (string-match-p "\\`Nothing to record with: set up Pincer.*brew install sox"
+                                (cadr (should-error (earwig--recorder-ensure) :type 'user-error)))))
+      (let ((earwig-recorder 'sox))
+        (should (string-match-p "\\`sox isn.t installed: brew install sox\\'"
+                                (cadr (should-error (earwig--recorder-ensure) :type 'user-error)))))
+      ;; A setting from before ffmpeg went
+      (let ((earwig-recorder 'ffmpeg))
+        (should (string-match-p "can.t be .ffmpeg."
+                                (cadr (should-error (earwig--recorder-ensure) :type 'user-error))))))
+    (cl-letf (((symbol-function 'executable-find) (lambda (program) (equal program "sox"))))
+      (let ((earwig-recorder 'auto))
+        (should-not (earwig--recorder-ensure))))))
+
+(ert-deftest earwig-test-check-recorder ()
+  "The setup check names the recorder, or what to install."
+  (let ((system-type 'darwin)
+        (earwig-pincer-command nil)
+        (earwig-pincer--stopped nil)
+        (earwig-audio-driver 'coreaudio))
+    (cl-letf (((symbol-function 'earwig--sox-drivers) (lambda () '(coreaudio))))
+      (cl-letf (((symbol-function 'executable-find)
+                 (lambda (name &rest _) (and (member name '("brew" "curl")) (concat "/usr/bin/" name)))))
+        (let* ((earwig-recorder 'auto)
+               (recorder (assoc "Recorder" (mapcar #'cdr (earwig--check-tools)))))
+          (should (equal (nth 1 recorder) "neither Pincer nor sox"))
+          (should (string-match-p "earwig-pincer-command, or brew install sox" (nth 2 recorder))))
+        (let* ((earwig-recorder 'sox)
+               (recorder (assoc "Recorder" (mapcar #'cdr (earwig--check-tools)))))
+          (should (equal (cdr recorder) '("sox not found" "brew install sox")))))
+      (cl-letf (((symbol-function 'executable-find)
+                 (lambda (name &rest _) (and (member name '("sox" "curl")) (concat "/usr/bin/" name)))))
+        (let ((earwig-recorder 'auto))
+          (should (equal (car (earwig--check-tools)) '(ok "Recorder" "sox (/usr/bin/sox)"))))))))
 
 (ert-deftest earwig-test-command-buffer ()
   "A command runs in the buffer it was given for, whatever is current."

@@ -57,27 +57,23 @@
 ;; Each returns a list of (STATUS LABEL DETAIL FIX): STATUS is `ok', `warn'
 ;; or `fail', FIX says what to do about anything but `ok'.
 
-(defun earwig--check-sox-hint ()
-  "Return how to have sox record: install it, or choose it if it's there."
-  (if (executable-find "sox")
-      "set earwig-recorder to auto or sox"
-    (format "%s, with earwig-recorder auto or sox" (earwig--install-hint "sox"))))
-
 (defun earwig--check-tools ()
   "Check the recorder, sox's audio driver, and curl."
   (let ((sox (executable-find "sox"))
-        (ffmpeg (executable-find "ffmpeg"))
         (recorder (earwig--recorder)))
     (append
      (list
       (cond
-       ((and (eq recorder 'sox) sox) (list 'ok "Recorder" (format "sox (%s)" sox)))
        ((eq recorder 'pincer) (earwig--check-pincer))
-       ((and (eq recorder 'ffmpeg) ffmpeg)
-        (list 'warn "Recorder" "ffmpeg: no streaming, and on macOS it loses about a second at the start"
-              (earwig--check-sox-hint)))
-       (t (list 'fail "Recorder" (format "%s not found" recorder)
-                (earwig--install-hint (symbol-name recorder))))))
+       ((and (eq recorder 'sox) sox) (list 'ok "Recorder" (format "sox (%s)" sox)))
+       ((and (eq recorder 'sox) (eq earwig-recorder 'auto))
+        (list 'fail "Recorder" "neither Pincer nor sox"
+              (format "install Pincer (https://github.com/thndrbrrr/earwig-pincer) and set earwig-pincer-command, or %s"
+                      (earwig--install-hint "sox"))))
+       ((eq recorder 'sox)
+        (list 'fail "Recorder" "sox not found" (earwig--install-hint "sox")))
+       (t (list 'fail "Recorder" (format "%s isn't one" recorder)
+                "set earwig-recorder to auto, pincer or sox"))))
      (when (and (eq recorder 'sox) sox)
        (let ((driver (earwig--audio-driver)))
          (list (if (memq driver (earwig--sox-drivers))
@@ -145,17 +141,12 @@ Return nil, or the error output if recording failed."
                 ((eq (earwig--recorder) 'pincer)
                  (let ((failure (earwig-pincer-record-test file 0.5)))
                    (cons (if failure 1 0) (or failure ""))))
-                ((eq (earwig--recorder) 'sox)
-                   (let ((sox (earwig--sox-program)))
-                     (apply #'earwig--run (car sox)
-                            `(,@(cdr sox) "-q" "-V1" ,@(earwig--sox-input-args)
-                              "-t" "raw" "-r" "16000" "-c" "1" "-b" "16"
-                              "-e" "signed-integer" ,file "trim" "0" "0.5"))))
                 (t
-                 (earwig--run "ffmpeg" "-loglevel" "error" "-y"
-                              "-f" (earwig--ffmpeg-input-format)
-                              "-i" (earwig--ffmpeg-input-device) "-t" "0.5"
-                              "-ac" "1" "-ar" "16000" "-f" "s16le" file)))))
+                 (let ((sox (earwig--sox-program)))
+                   (apply #'earwig--run (car sox)
+                          `(,@(cdr sox) "-q" "-V1" ,@(earwig--sox-input-args)
+                            "-t" "raw" "-r" "16000" "-c" "1" "-b" "16"
+                            "-e" "signed-integer" ,file "trim" "0" "0.5")))))))
     (unless (and (eql status 0) (file-exists-p file)
                  (> (file-attribute-size (file-attributes file)) earwig--stream-frame-bytes))
       (earwig--check-error-line output status))))
@@ -303,12 +294,7 @@ STATUS is its exit status, for when it said nothing."
 
 (defun earwig--check-emacs ()
   "Check that the settings fit together."
-  (list
-   (cond
-    ((not earwig-streaming) (list 'ok "Streaming" "off"))
-    ((memq (earwig--recorder) '(sox pincer)) (list 'ok "Streaming" "on"))
-    (t (list 'warn "Streaming" "on, but it needs sox: dictation is transcribed when it stops"
-             (earwig--check-sox-hint))))))
+  (list (list 'ok "Streaming" (if earwig-streaming "on" "off"))))
 
 ;;;; The report
 

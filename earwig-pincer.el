@@ -30,13 +30,15 @@
 ;; it; Earwig talks to it in JSON lines.  It serves two purposes, each
 ;; on its own or both:
 ;;
-;; - A recorder, `pincer' in `earwig-recorder', alongside sox and
-;;   ffmpeg.  Its audio is always flowing, so a recording loses nothing
-;;   at its start, and begins `earwig-pincer-key-pre-roll' seconds
-;;   before the key was pressed.  It streams as sox does.  Runs while
-;;   `earwig-mode' is on.
+;; - The recorder, `pincer' in `earwig-recorder', and what `auto'
+;;   picks once `earwig-pincer-command' is set; sox records otherwise.
+;;   Its audio is always flowing, so a recording loses nothing at its
+;;   start, and begins `earwig-pincer-key-pre-roll' seconds before the
+;;   key was pressed.  It streams as sox does.  Runs while `earwig-mode'
+;;   is on.
 ;;
-;; - Voice commands after a wake word, with `earwig-listen-mode'.  The
+;; - Hands-free mode, `earwig-listen-mode': voice commands after a
+;;   wake word, without a key, which only Pincer can give.  The
 ;;   wake words are `earwig-wake-words', as they're transcribed; Pincer's
 ;;   model must hear the same.  Outside dictation, the command is
 ;;   recorded through Pincer from `earwig-pincer-pre-roll' seconds
@@ -89,7 +91,8 @@ its README says:
 
 Earwig adds --device with `earwig-input-device'; it takes effect when
 Pincer next starts.  Options such as --model and --threshold go
-here."
+here.  Once this is set, Pincer is the recorder too, unless
+`earwig-recorder' says otherwise."
   :type '(choice (const :tag "Not set" nil) (repeat string)))
 
 (defcustom earwig-pincer-key-pre-roll 0.25
@@ -199,8 +202,9 @@ With WAIT, return only once it's gone."
 ;;;###autoload
 (defun earwig-pincer-stop ()
   "Stop Pincer, closing the microphone, and `earwig-listen-mode' with it.
-Even when it's the recorder (`earwig-recorder'): Earwig can't record
-through it then.  A recording through it stops.  It stays stopped until
+Even when it's the recorder (`earwig-recorder'): with `auto', Earwig
+records with sox meanwhile, and with `pincer', it can't record.  A
+recording through it stops.  It stays stopped until
 `earwig-pincer-start' or `earwig-listen-mode' starts it again, with
 `earwig-pincer-command' as it is then, so a new model or options take
 effect."
@@ -213,9 +217,13 @@ effect."
       (earwig-listen-mode -1))
     (message "%s%s"
              (if running "Pincer stopped" "Pincer wasn't running; it won't start")
-             (if (eq (earwig--recorder) 'pincer)
-                 (concat ", so Earwig can't record: " (earwig-pincer--stopped-hint))
-               ""))))
+             (cond
+              ((eq (earwig--recorder) 'pincer)
+               (concat ", so Earwig can't record: " (earwig-pincer--stopped-hint)))
+              ((and (eq earwig-recorder 'auto) earwig-pincer-command)
+               (substitute-command-keys
+                ", so Earwig records with sox until \\[earwig-pincer-start]"))
+              (t "")))))
 
 ;;;###autoload
 (defun earwig-pincer-start ()
@@ -226,14 +234,14 @@ is on, with `earwig-listen-mode' or the `pincer' recorder."
   (setq earwig-pincer--stopped nil)
   (earwig-pincer-update)
   (unless (earwig-pincer--wanted-p)
-    (message "Pincer runs while `earwig-mode' is on, with `earwig-listen-mode' or `pincer' as `earwig-recorder'")))
+    (message "Pincer runs while `earwig-mode' is on, with `earwig-listen-mode' or as the recorder (`earwig-recorder')")))
 
 (defun earwig-pincer--stopped-hint ()
   "Say how to record again after `earwig-pincer-stop'."
   (substring-no-properties
    (substitute-command-keys
     "\\[earwig-pincer-start] or \\[earwig-listen-mode] starts it again, \
-or set `earwig-recorder' to `sox' or `ffmpeg' to record without it")))
+or set `earwig-recorder' to `auto' or `sox' to record with sox meanwhile")))
 
 (defun earwig-pincer--send (command)
   "Send Pincer COMMAND, an alist."
@@ -313,11 +321,12 @@ MARK is \"<\" for what Pincer wrote, \">\" for what Earwig sent it, and
 
 ;;;; Recording: the `pincer' recorder, and commands after the wake word
 
-(defun earwig-pincer-record (file format sentinel &optional from)
+(defun earwig-pincer-record (file format sentinel &optional from timeout)
   "Have Pincer record to FILE; return the process standing for it.
 FORMAT is `raw' or `wav'.  From Pincer's position FROM, or from
 `earwig-pincer-key-pre-roll' seconds ago.  SENTINEL is the process's,
-run once the recording has stopped.  See the commentary."
+run once the recording has stopped.  With TIMEOUT, it stops by itself
+after that many seconds.  See the commentary."
   (earwig-pincer-ensure)
   (let ((proc (make-pipe-process :name "earwig-pincer-recording"
                                  :buffer (generate-new-buffer " *earwig-record*")
@@ -332,9 +341,9 @@ run once the recording has stopped.  See the commentary."
        ,(if from
             `(from . ,from)
           `(back . ,(* 2 (round (* earwig-pincer-key-pre-roll 16000)))))))
-    (when earwig-recording-timeout
+    (when timeout
       (setq earwig-pincer--timeout
-            (run-at-time earwig-recording-timeout nil #'earwig-pincer--stop-recording proc)))
+            (run-at-time timeout nil #'earwig-pincer--stop-recording proc)))
     ;; Pincer's audio is flowing already
     (setq earwig--audio-flowing t)
     proc))
@@ -376,8 +385,11 @@ Return nil, or what went wrong."
 
 ;;;###autoload
 (define-minor-mode earwig-listen-mode
-  "Listen for a wake word, and give the voice command said after it.
-Starts `earwig-pincer-command', which keeps the microphone open.
+  "Hands-free mode: give voice commands after a wake word, without a key.
+Needs Pincer: starts `earwig-pincer-command', which keeps the
+microphone open and listens for the wake word.  Without Pincer, use
+the keys of `earwig-mode'.  \"continue\" and \"stop dictation\" after
+the wake word start and end dictation.
 `earwig-log' logs what Pincer and Earwig say to each other.  The
 wake words are `earwig-wake-words', which must be the words Pincer's
 model hears.  While dictating with Pincer as the recorder

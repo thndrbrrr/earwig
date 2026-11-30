@@ -16,7 +16,6 @@ it warns once that Earwig hasn't been tested there (`earwig--platform-warn`).
 | Part | Windows branch now | Status |
 |------|--------------------|--------|
 | sox driver (`earwig--default-audio-driver`) | `waveaudio`, `-t waveaudio DEVICE` | guess |
-| ffmpeg (`earwig--ffmpeg-input-format`, `earwig--ffmpeg-input-device`) | `-f dshow -i audio=NAME`. DirectShow has no "default" device, so `earwig-input-device` "default" won't work | guess |
 | Stopping a recorder (`earwig--stop-recorder`) | after 0.3 s, `delete-process` (no SIGINT on Windows). Recording a little longer keeps the last word, which killing would lose | guess |
 | Recorder sentinel (`earwig--recorder-stopped-p`) | also takes "killed" and "deleted" as a stop, not a failure | guess |
 | Stopping the server (`earwig--interrupt-server`) | `delete-process` straight away | guess |
@@ -39,8 +38,8 @@ What doesn't need doing:
 
 ## Streaming on Windows
 
-sox is the recorder, as it is what streams (the user's preference; ffmpeg is thought not to
-stream well). The streaming design should carry over:
+sox is the recorder there unless Pincer is (ffmpeg has gone as a recorder). The streaming
+design should carry over:
 
 - sox writes raw PCM to a file with `--buffer 1920`.
 - Emacs reads what's new every 0.2 s (`earwig--stream-measure`).
@@ -66,15 +65,14 @@ What may not carry over:
 
 1. Try sox's `waveaudio` recording into a growing raw file from Emacs, and stopping it (above).
    Fix `earwig--stop-recorder` and `earwig--recorder-stopped-p` to what's found.
-2. Fill in `earwig--input-devices`, from `ffmpeg -list_devices true -f dshow -i dummy` or
-   PowerShell, and in the form sox's waveaudio takes the name.
+2. Fill in `earwig--input-devices`, from PowerShell, in the form sox's waveaudio takes the
+   name.
 3. Fill in `earwig--key-repeat` from `HKCU\Control Panel\Keyboard`:
    - `KeyboardDelay` 0–3 means 250–1000 ms.
    - `KeyboardSpeed` 0–31 means about 2.5–30 repeats a second, or about 400–33 ms.
 4. Give `earwig--install-command` a winget case. Check the package IDs for sox and curl (curl
    comes with Windows 10 and later).
-5. Check ffmpeg's Windows recording (`-f dshow`, from `earwig--record-command`), as the
-   fallback recorder.
+5. Check Pincer's recording on Windows (PortAudio), as the other recorder.
 6. Check that F7, F8 and F9 reach Emacs. Check that the speech server can be started and stopped
    from Emacs with `earwig-speech-server-command`.
 7. A test plan like [linux-testing.md](linux-testing.md), then the README's setup for Windows.
@@ -82,8 +80,8 @@ What may not carry over:
 ## Options considered
 
 - **ffmpeg instead of sox on Windows**, recording `-f s16le` to the growing file: suggested as a
-  fallback in case sox's waveaudio doesn't work. It would mean teaching streaming to record with
-  ffmpeg, which it can't today (`earwig--stream-p`). The user prefers sox; not agreed.
+  fallback in case sox's waveaudio doesn't work. Not agreed, and ffmpeg has since gone as a
+  recorder altogether; Pincer is the alternative to sox now.
 - **Only WSL.** Not discussed beyond noting that the old install script would have needed WSL or
   Git Bash. With the install gone, it doesn't matter for Earwig.
 
@@ -91,8 +89,8 @@ What may not carry over:
 
 1. Whether a Windows machine (or VM with microphone) is available to build and test on. Nothing
    above can be settled without one.
-2. If sox's `waveaudio` turns out not to work or not to stop cleanly: try ffmpeg for streaming,
-   or leave Windows out.
+2. If sox's `waveaudio` turns out not to work or not to stop cleanly: rely on Pincer there, or
+   leave Windows out.
 
 ## When to build it
 

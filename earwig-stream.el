@@ -24,7 +24,8 @@
 ;;; Commentary:
 
 ;; With `earwig-streaming', dictation is transcribed in segments
-;; instead of when it stops.  sox records continuously; every so often
+;; instead of when it stops.  The recorder (sox, or Pincer, see
+;; `earwig-recorder') records continuously; every so often
 ;; the new audio is measured in 30 ms frames against the background
 ;; noise, and at each pause of `earwig-dictation-pause' seconds after
 ;; speech, the audio up to the middle of the pause is sent to the speech
@@ -95,8 +96,7 @@
 
 (defcustom earwig-streaming t
   "Non-nil to transcribe dictation segment by segment while recording.
-Needs sox (see `earwig-recorder'); when ffmpeg records, dictation is
-transcribed when it stops, as when this is nil, and *Messages* says so."
+nil to transcribe it in one piece when it stops."
   :type 'boolean)
 
 (defcustom earwig-dictation-pause 1.5
@@ -107,30 +107,42 @@ in the middle of a sentence end up as a full stop."
   :type 'number
   :group 'earwig)
 
+(defcustom earwig-dictation-silence-timeout 120
+  "Seconds without speech after which dictation stops by itself.
+As long as you keep talking, it goes on, however long.  Speech is told
+from the background noise as for the pauses, see
+`earwig-stream-speech-ratio'.  Not while a push-to-talk key is held.
+nil to stop dictation only with its key or by voice.  Dictation
+without streaming stops at `earwig-recording-timeout' instead."
+  :type '(choice (const :tag "Only with the key or by voice" nil) number)
+  :group 'earwig)
+
 (defcustom earwig-wake-word-commands-end-at-pause t
   "Non-nil for a command given while dictating to run as soon as it's complete.
 After `earwig-command-pause', as heard while you said it.  nil to
 have it end like dictation, after `earwig-dictation-pause', and be
 transcribed once more before it runs: a little slower, but heard
-more carefully.  Only without Pincer listening (`earwig-listen-mode');
-with it, a command given while dictating always runs as soon as it's
-complete."
+more carefully.  Not in hands-free mode with Pincer recording
+\(`earwig-listen-mode'): there, a command given while dictating
+always runs as soon as it's complete."
   :type 'boolean
   :group 'earwig)
 
 (defcustom earwig-wake-word-keeps-provisional-text t
   "Non-nil to keep the dictation as shown when the wake word interrupts it.
-With Pincer listening (`earwig-listen-mode'), saying the wake word
-while dictating ends the dictation there.  What you said before it
-goes in as its provisional text shows it, as long as that covers all
-of it, instead of being transcribed again.  That spares the speech
-server some work.  nil to always have it transcribed again."
+In hands-free mode (`earwig-listen-mode', with Pincer recording),
+saying the wake word while dictating ends the dictation there.  What
+you said before it goes in as its provisional text shows it, as long
+as that covers all of it, instead of being transcribed again.  That
+spares the speech server some work.  nil to always have it
+transcribed again."
   :type 'boolean
   :group 'earwig)
 
 (defcustom earwig-repeated-wake-word 'next-command
   "What saying the wake word again during a voice command does.
-With Pincer listening (`earwig-listen-mode'), while dictating.
+In hands-free mode (`earwig-listen-mode'), while dictating with Pincer
+recording.
 `next-command': the command said so far runs if it's complete, and
 what you say after the wake word is the next command.  If it isn't
 complete, it's dropped, so you start over.
@@ -196,7 +208,8 @@ faintest sound would count as speech.  Also for
 (declare-function earwig--send-to-terminal "earwig" (text))
 (declare-function earwig-insert-parts "earwig-structure" (parts pos))
 (declare-function earwig--recorder "earwig" ())
-(declare-function earwig-pincer-record "earwig-pincer" (file format sentinel &optional from))
+(declare-function earwig-pincer-record "earwig-pincer"
+                  (file format sentinel &optional from timeout))
 
 (defcustom earwig-stream-provisional t
   "Non-nil to show provisional text for the segment being spoken."
@@ -287,7 +300,8 @@ color of `earwig-mode-line-command'."
 (defvar earwig--stream-input nil
   "Input arguments for sox instead of the microphone, e.g. (\"in.wav\"), for testing.")
 
-(defvar earwig--stream-process nil "The sox process recording.")
+(defvar earwig--stream-process nil
+  "The recorder: sox's process, or the one standing for Pincer's recording.")
 (defvar earwig--stream-dir nil "Directory with the recording and its segments.")
 (defvar earwig--stream-read 0 "Bytes of the recording measured so far.")
 (defvar earwig--stream-segment-start 0 "Byte offset where the current segment starts.")
@@ -330,6 +344,9 @@ As (RAW . END), for `earwig--stream-flush'.")
 (defvar earwig--stream-pushed-to-talk nil
   "Non-nil if the streaming dictation is pushed to talk, its key held.
 Set by earwig-hold.el once it tells the hold from a tap.")
+(defvar earwig--stream-silence-stopped nil
+  "Non-nil once the dictation is being stopped for silence.
+See `earwig-dictation-silence-timeout'.")
 (defvar earwig--stream-flushed nil
   "Byte offsets of the segments flushed, whose final text is dropped.")
 (defvar earwig--stream-heard nil
@@ -405,6 +422,7 @@ must end this long before, so a pause inside the wake word isn't one.")
         earwig--stream-heard nil
         earwig--stream-commands nil
         earwig--stream-pushed-to-talk nil
+        earwig--stream-silence-stopped nil
         earwig--audio-flowing nil
         earwig--record-start (current-time))
   (setq earwig--stream-process
@@ -431,7 +449,7 @@ must end this long before, so a pause inside the wake word isn't one.")
     (earwig--stop-recorder earwig--stream-process)))
 
 (defun earwig--stream-recorder-sentinel (proc event)
-  "Send the rest of the recording once sox (PROC) has exited with EVENT."
+  "Send the rest of the recording once its recorder PROC exited with EVENT."
   (unless (process-live-p proc)
     (earwig--log "record" "streaming dictation stopped recording (%s) @%s"
                  (string-trim event) (earwig--log-seconds earwig--stream-read))
@@ -552,7 +570,24 @@ With FINAL, also send the rest of the recording as the last segment."
         (earwig--stream-follow-point))
       (earwig--stream-next)
       (unless final
-        (earwig--stream-maybe-provisional end)))))
+        (earwig--stream-maybe-provisional end)
+        (earwig--stream-stop-if-silent)))))
+
+(defun earwig--stream-stop-if-silent ()
+  "Stop the dictation if nothing has been said for a while.
+For `earwig-dictation-silence-timeout' seconds of the recording, since
+the last speech, or since it started."
+  (when (and earwig-dictation-silence-timeout
+             (not earwig--stream-silence-stopped)
+             (not earwig--stream-pushed-to-talk)
+             (earwig-stream-recording-p)
+             (>= (- earwig--stream-read earwig--stream-speech-end)
+                 (* earwig-dictation-silence-timeout 32000)))
+    (setq earwig--stream-silence-stopped t)
+    (earwig--log "record" "streaming dictation stops: nothing said since @%s"
+                 (earwig--log-seconds earwig--stream-speech-end))
+    (message "Dictation stopped: nothing said for %s s" earwig-dictation-silence-timeout)
+    (earwig-stream-stop)))
 
 (defun earwig--stream-quietest (frame-end &optional frames)
   "Return the middle of the quietest frame in the 1.5 s up to FRAME-END.
