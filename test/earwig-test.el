@@ -253,7 +253,17 @@ Learned ones are saved to a temporary `custom-file'."
     (should (equal (funcall format "Call open parent maybe close parent now.")
                    "Call (maybe) now."))
     (let ((earwig-spoken-format (cons '(punct "," "coma") earwig-spoken-format)))
-      (should (equal (funcall format "Yes coma no.") "Yes, no.")))))
+      (should (equal (funcall format "Yes coma no.") "Yes, no.")))
+    ;; Breaks and "new sentence" only after a pause
+    (should (equal (funcall format "That is all, new paragraph. Next one.")
+                   "That is all\n\nNext one."))
+    (should (equal (funcall format "New line. Next one.") "\nNext one."))
+    (should (equal (funcall format "Done period new line next") "Done.\nNext"))
+    (should (equal (funcall format "We need a new line here.") "We need a new line here."))
+    (should (equal (funcall format "Start a new sentence here.") "Start a new sentence here."))
+    (should (equal (funcall format "Start a new paragraph, new paragraph. Here.")
+                   "Start a new paragraph\n\nHere."))
+    (should (equal (funcall format "Literal new line. Here.") "new line. Here."))))
 
 (ert-deftest earwig-test-fit-to-context ()
   (should (equal (earwig-test-buffer "We went |home" #'fundamental-mode
@@ -2831,6 +2841,70 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
           (apply call))
         (should (= (line-number-at-pos) 3))))))
 
+(ert-deftest earwig-test-record-command-where-started ()
+  "A command runs where it was started, even if point moved while it was said."
+  (with-temp-buffer
+    (set-window-buffer nil (current-buffer))
+    (insert "One two three")
+    (let ((earwig-wake-words '("zelda"))
+          (earwig--mode 'command)
+          (earwig--record-file nil)
+          (earwig--record-wake 0)
+          (earwig--record-target (point-marker))
+          later)
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_time _repeat function &rest args) (push (cons function args) later))))
+        ;; A click while it's said
+        (goto-char 1)
+        (earwig--record-transcribed t "Zelda, delete last word.")
+        (dolist (call (reverse later))
+          (apply call))
+        (should (equal (string-trim (buffer-string)) "One two"))))))
+
+(ert-deftest earwig-test-stream-command-where-started ()
+  "A command after the wake word runs where the dictation was, not where point moved."
+  (with-temp-buffer
+    (set-window-buffer nil (current-buffer))
+    (insert "One two three")
+    (earwig-test-stream-audio
+      (let ((earwig-wake-words '("hey jarvis"))
+            (earwig--stream-process (make-process :name "earwig-test-recorder" :command '("cat")
+                                                  :connection-type 'pipe :noquery t)))
+        (unwind-protect
+            (progn
+              ;; A click while it's said isn't where it goes
+              (setq earwig--stream-commands '((0 . command)))
+              (goto-char 1)
+              (earwig--stream-follow-point)
+              (should-not earwig--stream-moves)
+              ;; Nor once it's said, before it runs
+              (setq earwig--stream-segment-start 100)
+              (earwig--stream-transcribed t "Hey Jarvis, delete last word." 0)
+              (earwig-test-run-later)
+              (should (equal (string-trim (buffer-string)) "One two")))
+          (delete-process earwig--stream-process))))))
+
+(ert-deftest earwig-test-command-shown ()
+  "A command that doesn't run shows only its first words, marked as cut."
+  (let ((earwig-message-command-words 3))
+    (should (equal (earwig--command-shown "go to line" t) "\"go to line\""))
+    (should (equal (earwig--command-shown "so I went to the shop" t)
+                   "\"so I went…\" [3 more words not shown]"))
+    (should (equal (earwig--command-shown "go to line four")
+                   "go to line… [1 more word not shown]"))
+    (let ((earwig-message-command-words nil))
+      (should (equal (earwig--command-shown "so I went to the shop")
+                     "so I went to the shop"))))
+  (let ((earwig-message-command-words 2)
+        messages)
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args) (push (apply #'format format args) messages))))
+        (earwig-run-command "banana split with cream")))
+    (should (equal messages '("No voice command for \"banana split…\" [2 more words not shown]")))
+    ;; "fix command" has all of it
+    (should (equal (car earwig--unread-command) "banana split with cream"))))
+
 (ert-deftest earwig-test-voice-undo ()
   "\"undo\" said again undoes further, rather than redoing."
   (with-temp-buffer
@@ -4278,6 +4352,39 @@ speech; speech it scored low doesn't count."
          ;; Not before the segment's start
          (setq earwig--stream-segment-start 80000)
          (should (= (earwig--stream-wake-cut pos 70000) 80000)))))))
+
+(ert-deftest earwig-test-stream-vad-wake-keeps-dictation ()
+  "Said in the same breath as dictation, the wake word keeps it showing.
+With Pincer's VAD, the cut goes before the speech, so the segment is
+the command from there; the dictation's provisional text, of that same
+speech, still shows, before the command's mark."
+  (with-temp-buffer
+    (set-window-buffer nil (current-buffer))
+    (earwig-test-stream-audio
+      (earwig-test-with-vad proc
+        (let ((earwig--stream-process proc)
+              (earwig-vad-min-score 0.5)
+              (earwig-wake-words '("zelda"))
+              (earwig-command-pause 0.6)
+              (earwig-recording-icon "D")
+              (earwig-command-icon "C"))
+          ;; Quiet, then speech from frame 20 on, going on
+          (process-put proc 'earwig-speech `((,(* 20 960) nil nil)))
+          (earwig-test-say '(20 . 20) '(100 . 3000))
+          (earwig--stream-show-provisional "This is a test and then" 0 earwig--stream-read)
+          (earwig-test-say '(20 . 3000))
+          (earwig-stream-wake earwig--stream-read (* 20 960))
+          (should (= earwig--stream-segment-start (* 10 960)))
+          (should (equal earwig--stream-commands `((,(* 10 960) . command))))
+          (should (equal (substring-no-properties
+                          (overlay-get earwig--stream-overlay 'before-string))
+                         "D This is a test and then C"))
+          (earwig-test-say '(30 . 3000))
+          (earwig--stream-show-provisional "This is a test and then Zelda delete last word."
+                                           earwig--stream-segment-start earwig--stream-read)
+          (should (equal (substring-no-properties
+                          (overlay-get earwig--stream-overlay 'before-string))
+                         "D This is a test and then C delete last word")))))))
 
 (ert-deftest earwig-test-command-pause-vad ()
   "With Pincer's VAD, a command ends at a pause in its speech, over music too."

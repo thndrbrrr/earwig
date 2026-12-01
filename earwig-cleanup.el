@@ -349,9 +349,12 @@ says how SYMBOL sits between the words around it:
   capital  nothing, but a capital for the word after it, as for a
           new sentence after a closing quote: \"Fiddlesticks!\" He went
 Each replaces the punctuation Orukeet puts around the phrase itself, as
-in \"tomorrow, period.\".  Only phrases that are rarely meant as words
-are here; `earwig-spoken-format-code' has more.  Entries of your own can
-repeat a SYMBOL, as for misrecognitions: (punct \",\" \"coma\").
+in \"tomorrow, period.\".  A `break' or `capital' counts only after a
+pause, at the start of a transcription or after punctuation, said or
+Orukeet's: \"we need a new line here\" stays words.  Only phrases that
+are rarely meant as words are here; `earwig-spoken-format-code' has
+more.  Entries of your own can repeat a SYMBOL, as for
+misrecognitions: (punct \",\" \"coma\").
 The first entry with a PHRASE wins, so for single quotes on \"open
 quote\" put (open \"'\" \"open quote\") and (close \"'\" \"close quote\")
 first.  Straight quotes become curly ones as `earwig-curly-quotes' says."
@@ -587,8 +590,15 @@ quote closes if one is open, in TEXT or, given BUFFER, at POS in it."
               (regexp (earwig--format-regexp entries))
               (open (and buffer (earwig--open-quotes buffer pos))))
           (while (re-search-forward regexp nil t)
-            (if (match-beginning 1)
-                (replace-match (match-string 2) t t)
+            (cond
+             ((match-beginning 1)
+              (replace-match (match-string 2) t t))
+             ;; Mid-sentence, "a new line" is words
+             ((and (memq (car (save-match-data
+                                (earwig--spoken-entry (match-string 2) entries)))
+                         '(break capital))
+                   (not (earwig--after-pause-p (match-beginning 0)))))
+             (t
               (pcase-let* ((beg (match-beginning 0))
                            (end (match-end 0))
                            (`(,kind ,symbol . ,phrases)
@@ -601,8 +611,20 @@ quote closes if one is open, in TEXT or, given BUFFER, at POS in it."
                   (setq open (if (eq kind 'close)
                                  (remq family open)
                                (cons family open))))
-                (earwig--format-symbol (cons kind (cons symbol phrases)) beg end)))))
+                (earwig--format-symbol (cons kind (cons symbol phrases)) beg end))))))
         (string-trim (buffer-string) "[ \t]+" "[ \t]+")))))
+
+(defun earwig--after-pause-p (pos)
+  "Non-nil if a pause was heard before POS, in a transcription being formatted.
+That's at its start, after a line break, after punctuation, which
+Orukeet writes for a pause, or after anything said as a symbol, such
+as a closing quote: \"quote hi quote new sentence he said\"."
+  (save-excursion
+    (goto-char pos)
+    (skip-chars-backward " \t")
+    (or (bobp)
+        (memq (char-before) '(?. ?? ?! ?, ?\; ?: ?… ?\n))
+        (get-text-property (1- (point)) 'earwig-spoken))))
 
 (defun earwig-absorb-before (text buffer pos)
   "Delete what TEXT's first symbol replaces before POS in BUFFER.

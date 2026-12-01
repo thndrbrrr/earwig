@@ -285,7 +285,7 @@ Dictation drops "um" and "uh", applies your corrections, and fits the text to wh
 | new line, new paragraph                          | a line break, a blank line  |
 | new sentence                                     | a capital for the next word |
 
-Say "literal" before one of these to keep it as words: "a literal period of time". The manual lists [all spoken punctuation](docs/manual.md#spoken-punctuation), quotes and dialogue included.
+Say "literal" before one of these to keep it as words: "a literal period of time". "new line", "new paragraph" and "new sentence" need a pause, or punctuation, before them: mid-sentence, "a new line" stays words. The manual lists [all spoken punctuation](docs/manual.md#spoken-punctuation), quotes and dialogue included.
 
 **Structure.** In Org and Markdown, "new heading", "new subheading", "new item", "new sub item" and "new checkbox" at the start of a sentence start one, without the wake word, so you can dictate a whole outline in one go. "That's all for now. New heading. Next steps. First we plan it. New item, buy milk. New item, call mum." gives
 

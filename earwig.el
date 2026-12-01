@@ -576,23 +576,24 @@ on (earwig-pincer.el), and which stops at the pause after it."
              ((not (earwig-heard-words-p output))
               (earwig--log-message "Nothing heard"))
              (t
-              (earwig--follow-point target)
-              (let ((commands (and earwig--record-wake
-                                   (earwig--split-at-wake-words
-                                    (earwig-clean (earwig--record-heard output))))))
-                (if (cdr commands)
-                    ;; The wake word said again: the commands before the last
-                    (progn
-                      (when earwig-log
-                        (earwig--log-clean (earwig--record-heard output))
-                        (earwig--log "split" "at the wake word said again: commands %S"
-                                     commands))
-                      (dolist (command (butlast commands))
-                        (earwig--stream-woken-command
-                         command (if (eq earwig-repeated-wake-word 'start-over) 'drop 'if-complete)
-                         (marker-buffer target)))
-                      (earwig--insert-transcription (car (last commands)) target))
-                  (earwig--insert-transcription (earwig--record-heard output) target)))))
+              (earwig--with-command-place target
+                (earwig--follow-point target)
+                (let ((commands (and earwig--record-wake
+                                     (earwig--split-at-wake-words
+                                      (earwig-clean (earwig--record-heard output))))))
+                  (if (cdr commands)
+                      ;; The wake word said again: the commands before the last
+                      (progn
+                        (when earwig-log
+                          (earwig--log-clean (earwig--record-heard output))
+                          (earwig--log "split" "at the wake word said again: commands %S"
+                                       commands))
+                        (dolist (command (butlast commands))
+                          (earwig--stream-woken-command
+                           command (if (eq earwig-repeated-wake-word 'start-over) 'drop 'if-complete)
+                           (marker-buffer target)))
+                        (earwig--insert-transcription (car (last commands)) target))
+                    (earwig--insert-transcription (earwig--record-heard output) target))))))
           (error (message "Inserting dictation failed: %s" (error-message-string err))))
       (earwig--record-done))))
 
@@ -889,40 +890,63 @@ text is otherwise left as it is, as it's screen output."
    ((derived-mode-p 'eat-mode) (eat-term-send-string eat-terminal text))
    ((derived-mode-p 'term-mode) (term-send-raw-string text))))
 
-(defun earwig--run-command-in (text buffer)
-  "Run the voice command TEXT in BUFFER, where it was recorded.
-In the selected window's buffer if BUFFER is gone.  Always made current:
-this runs from a timer, which finds whatever buffer other timers and
-process code left current."
-  (unwind-protect
-      (progn
-        ;; Given while dictating, it ends the dictation so far
-        (earwig--stream-break)
-        (setq earwig--dictate-after-command nil
-              earwig--stop-after-command nil)
-        (with-current-buffer (if (buffer-live-p buffer) buffer (window-buffer))
-          (let ((before (and earwig-log (current-message))))
-            (earwig--log "command" "runs in %s at %d" (current-buffer) (point))
-            (earwig-run-command text)
-            (let ((after (and earwig-log (current-message))))
-              (earwig--log "command" "done, in %s at %d%s" (current-buffer) (point)
-                           (if (and after (not (equal after before)))
-                               (format ", saying %S" (substring-no-properties after))
-                             "")))))
-        (earwig--stream-after-command)
-        (cond
-         ;; Said last, or not, stopping wins
-         (earwig--stop-after-command
-          (setq earwig--stop-after-command nil
-                earwig--dictate-after-command nil)
-          (earwig--log "command" "dictation stops")
-          (earwig-stream-stop))
-         (earwig--dictate-after-command
-          (setq earwig--dictate-after-command nil)
-          (earwig--dictate-where-left))))
-    ;; REC again in the mode line, unless the next command is heard already
-    (when (eq earwig--command-heard 'running)
-      (earwig--stream-command-heard nil))))
+(defun earwig--run-command-in (text target)
+  "Run the voice command TEXT in TARGET, where it was said.
+TARGET is a buffer, or a marker where the command was started, see
+`earwig--command-place': point goes back there first, so a click while
+it was said doesn't count (`earwig--return-to').  In the selected
+window's buffer if TARGET's is gone.  Always made current: this runs
+from a timer, which finds whatever buffer other timers and process
+code left current."
+  (let ((buffer (if (markerp target) (marker-buffer target) target)))
+    (unwind-protect
+        (progn
+          ;; Given while dictating, it ends the dictation so far
+          (earwig--stream-break)
+          (setq earwig--dictate-after-command nil
+                earwig--stop-after-command nil)
+          (with-current-buffer (if (buffer-live-p buffer) buffer (window-buffer))
+            (when (markerp target)
+              (earwig--return-to target))
+            (let ((before (and earwig-log (current-message))))
+              (earwig--log "command" "runs in %s at %d" (current-buffer) (point))
+              (earwig-run-command text)
+              (let ((after (and earwig-log (current-message))))
+                (earwig--log "command" "done, in %s at %d%s" (current-buffer) (point)
+                             (if (and after (not (equal after before)))
+                                 (format ", saying %S" (substring-no-properties after))
+                               "")))))
+          (earwig--stream-after-command)
+          (cond
+           ;; Said last, or not, stopping wins
+           (earwig--stop-after-command
+            (setq earwig--stop-after-command nil
+                  earwig--dictate-after-command nil)
+            (earwig--log "command" "dictation stops")
+            (earwig-stream-stop))
+           (earwig--dictate-after-command
+            (setq earwig--dictate-after-command nil)
+            (earwig--dictate-where-left))))
+      ;; REC again in the mode line, unless the next command is heard already
+      (when (eq earwig--command-heard 'running)
+        (earwig--stream-command-heard nil))
+      (when (markerp target)
+        (set-marker target nil)))))
+
+(defun earwig--return-to (place)
+  "Put point back at the marker PLACE, where a voice command was started.
+In the current buffer, PLACE's.  If the selected window doesn't show
+it, one that does is selected: a click into another window while the
+command was said doesn't count either."
+  (when (eq (marker-buffer place) (current-buffer))
+    (unless (eq (window-buffer) (current-buffer))
+      (let ((window (get-buffer-window (current-buffer))))
+        (when window
+          (select-window window))))
+    (unless (= (point) place)
+      (earwig--log "command" "back to %d, where it was started, from %d"
+                   (marker-position place) (point))
+      (goto-char place))))
 
 (defun earwig--dictate-where-left ()
   "Start dictating where the voice command left point, for \"continue\".
@@ -1036,7 +1060,8 @@ Return the symbol `command' for a command."
 
 (defun earwig--act-on-command (command target)
   "Run the voice COMMAND, cleaned up, in the buffer TARGET; return `command'.
-Unless it ends with one of `earwig-cancel-words', which cancels it."
+Unless it ends with one of `earwig-cancel-words', which cancels it.
+At `earwig--command-place' if it's set, which it takes."
   (let ((cancelled (earwig--strip-cancel-word command)))
     (when (and earwig-log (not cancelled))
       (earwig--log-command-corrections command))
@@ -1049,7 +1074,12 @@ Unless it ends with one of `earwig-cancel-words', which cancels it."
       ;; CMD in the mode line until it has run
       (earwig--stream-command-heard 'running)
       ;; Outside the process sentinel, so commands can prompt and switch buffers
-      (run-at-time 0 nil #'earwig--run-command-in command target))
+      (run-at-time 0 nil #'earwig--run-command-in command
+                   (if (and earwig--command-place (marker-buffer earwig--command-place))
+                       ;; The first command said runs where it was started
+                       (prog1 earwig--command-place
+                         (setq earwig--command-place nil))
+                     target)))
     'command))
 
 (defun earwig--terminal-p (buffer)

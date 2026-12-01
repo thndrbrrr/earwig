@@ -66,6 +66,7 @@ With other values, adjust the times below. Use a scratch Org buffer with a few l
 ## 5. What isn't a command
 
 15. Say "Zelda banana". There's a message, and nothing is dictated.
+    - Say "Zelda" and a sentence of more than 8 words. The message shows its first 8 words, then `…" [N more words not shown]`.
 16. Say "Zelda delete last word, never mind". It says "Voice command cancelled", and nothing is deleted.
 17. While dictating, say in one breath "This is a test zelda banana".
     - "This is a test." goes in, then `No voice command for "banana"`.
@@ -89,7 +90,7 @@ Leave about a second between the two "Zelda"s: Pincer ignores a second detection
 
 ## 8. Interruptions
 
-26. Click somewhere else in the buffer while saying a command. The command still runs whole, where you started it.
+26. Click somewhere else in the buffer while saying a command, as "Zelda select last sentence". The command still runs whole, where you started it, and dictation goes on where it leaves point. The same outside dictation, and with a click into another window. The log's `command` line says "back to …, where it was started".
 27. Tap the dictation key in the middle of a command to stop recording. The command still runs.
 28. Hold the space bar to dictate and say "… zelda go to top". It works the same as without the key.
 

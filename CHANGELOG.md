@@ -4,6 +4,7 @@
 
 ### Changes to check
 
+- **"new line", "new paragraph" and "new sentence" need a pause before them** in dictation, as "new heading" and "new item" do: at the start of what you say after a pause, or after punctuation, said or Orukeet's ("That's all, new paragraph", "Done period new line"). Mid-sentence, "we need a new line here" stays words. "literal" still keeps one as words anywhere.
 - **The end of a span is looked for from its start:** in "rewrite from other through the end of that sentence", "that sentence" is the one with "other" in it, not the one at the cursor. "from budget through the end of this paragraph" ends at the end of budget's paragraph.
 
 ### New
@@ -14,6 +15,9 @@
 ### Fixed
 
 - **"move TARGET to end of paragraph"**, without "the", no longer looks for the words "end of paragraph"; nor "to start of" or "to beginning of". "continue at end" works too.
+- **A click while you say a command** no longer moves it: the command runs where you started it, and dictation goes on where the command leaves point. A click while the command is said doesn't cut it, with or without dictation, and a click into another window doesn't take it there.
+- **"No voice command for …" and "Voice command dropped"** show only the first words of what was heard (`earwig-message-command-words`, 8), then how many more there were, as "[14 more words not shown]": dictation taken for a command after a wake word heard by mistake no longer ends up in *Messages*. "fix command" still has all of it.
+- **"Zelda" said in the same breath as dictation** no longer blanks the dictation's provisional text: it keeps showing, grey, before the command's ▶, rather than ▶ alone until the next transcription of all of it came back.
 
 ## 0.4.0
 

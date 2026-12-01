@@ -917,6 +917,33 @@ point was; not for \"next one\" after \"select WORDS\"."
 TEXT is what didn't read, with single spaces; BUFFER is where it was
 said.  For \"fix command\", see `earwig-fix-command'.")
 
+(defcustom earwig-message-command-words 8
+  "Most words of a voice command that doesn't run to show in a message.
+\"No voice command for ...\" and \"Voice command dropped\" show this many,
+then \"...\" and how many more weren't shown, in brackets:
+  No voice command for \"so I went to the shop and…\" [14 more words not shown]
+A wake word heard by mistake can make dictation a command, which
+shouldn't end up in *Messages*; the brackets tell it from a command
+that was heard cut short.  \"fix command\" still has all of it.  Nil
+shows all of it."
+  :type '(choice (natnum :tag "Words") (const :tag "All of them" nil))
+  :group 'earwig)
+
+(defun earwig--command-shown (text &optional quote)
+  "TEXT, a voice command that doesn't run, as a message shows it.
+Its first `earwig-message-command-words' words, then \"...\" and how
+many more weren't shown, in brackets.  With QUOTE, in double quotes,
+and the brackets after them."
+  (let* ((words (split-string text "[ \t\n]+" t))
+         (more (and earwig-message-command-words
+                    (- (length words) earwig-message-command-words))))
+    (if (not (and more (> more 0)))
+        (if quote (format "\"%s\"" text) text)
+      (let ((shown (concat (string-join (seq-take words earwig-message-command-words) " ")
+                           "…"))
+            (note (format "[%d more word%s not shown]" more (if (= more 1) "" "s"))))
+        (format (if quote "\"%s\" %s" "%s %s") shown note)))))
+
 (defun earwig--no-command (text &optional buffer)
   "Remember TEXT, a voice command that reads as none, said in BUFFER.
 Return TEXT as a command, see `earwig--command-text', to say so with."
@@ -931,7 +958,7 @@ see the commentary.  They run in turn, each its own undo step, and stop
 at one that fails.  One that selects another buffer, as \"other window\"
 does, leaves the rest to run there."
   (pcase (earwig--reading text)
-    ('nil (message "No voice command for \"%s\"" (earwig--no-command text)))
+    ('nil (message "No voice command for %s" (earwig--command-shown (earwig--no-command text) t)))
     (`(,tokens ,table ,best ,read)
      (let* ((total (cl-count-if-not #'earwig--candidate-separator
                                     (earwig--path table best 0)))
@@ -948,8 +975,10 @@ does, leaves the rest to run there."
          (let ((candidate (car (earwig--rank (aref table pos) t))))
            (if (null candidate)
                (progn
-                 (message "No voice command for \"%s\""
-                          (earwig--no-command (mapconcat #'car (nthcdr pos tokens) " ")))
+                 (message "No voice command for %s"
+                          (earwig--command-shown
+                           (earwig--no-command (mapconcat #'car (nthcdr pos tokens) " "))
+                           t))
                  (setq pos n))
              (setq pos (earwig--candidate-end candidate))
              (unless (earwig--candidate-separator candidate)

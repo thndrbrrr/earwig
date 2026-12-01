@@ -234,6 +234,7 @@ that begin and end words aren't cut.  nil to send segments whole."
 (declare-function earwig-find-commands "earwig-grammar" (text))
 (declare-function earwig--command-text "earwig-grammar" (text))
 (declare-function earwig--no-command "earwig-grammar" (text &optional buffer))
+(declare-function earwig--command-shown "earwig-grammar" (text &optional quote))
 (declare-function earwig--command-parts "earwig-grammar" (text))
 (declare-function earwig--strip-cancel-word "earwig-commands" (text))
 (declare-function earwig--recorder-filter "earwig" (proc output))
@@ -1174,6 +1175,25 @@ dictation so far, as what's typed next is no part of it."
 
 ;;;; Commands while dictating
 
+(defvar earwig--command-place nil
+  "Marker where the voice command being acted on was started, or nil.
+Where the dictation was, or point, when it began to be said.  It runs
+there, so a click while it was said doesn't move it
+(`earwig--run-command-in').  Bound by `earwig--with-command-place'
+while a transcription is acted on; the first command run from it takes
+it, and the next ones run where that leaves point.")
+
+(defmacro earwig--with-command-place (place &rest body)
+  "Run BODY with `earwig--command-place' a copy of the marker PLACE.
+Freed afterwards, unless a command took it.  PLACE may be nil."
+  (declare (indent 1) (debug t))
+  (let ((var (make-symbol "place")))
+    `(let* ((,var ,place)
+            (earwig--command-place (and ,var (copy-marker ,var))))
+       (unwind-protect (progn ,@body)
+         (when earwig--command-place
+           (set-marker earwig--command-place nil))))))
+
 (defun earwig--stream-command-segment-p ()
   "Non-nil if the segment being spoken is a command after Pincer's wake word."
   (and (assoc earwig--stream-segment-start earwig--stream-commands) t))
@@ -1371,10 +1391,14 @@ is in starts, as Pincer's VAD tells it, if it does."
                          (t (format "cut at the pause @%s" (earwig--log-seconds cut)))))
       (when (> cut start)
         (if (not (earwig--stream-loud-between start cut))
-            ;; Nothing said before it
+            ;; Nothing said before it: its provisional text is of what's
+            ;; said from the cut on, so it stays, as the command's, and
+            ;; the dictation in it shows before the command's mark
             (progn
               (setq earwig--stream-commands (assoc-delete-all start earwig--stream-commands))
-              (earwig--stream-provisional-done start))
+              (if (eql earwig--stream-provisional-for start)
+                  (setq earwig--stream-provisional-for cut)
+                (earwig--stream-provisional-done start)))
           (when command
             (setf (alist-get start earwig--stream-commands)
                   (if (eq earwig-repeated-wake-word 'start-over) 'drop 'if-complete)))
@@ -1475,12 +1499,14 @@ it starts the next command, see `earwig-repeated-wake-word'."
       (earwig--log-woken-split raw clean split commands kind start))
     (if (null commands)
         (earwig--log-message "Wake word heard, but no command")
-      (cl-loop for (command . more) on commands
-               do (earwig--stream-woken-command
-                   command
-                   (cond ((not more) kind)
-                         ((eq earwig-repeated-wake-word 'start-over) 'drop)
-                         (t 'if-complete)))))))
+      ;; Where the dictation was when it was said
+      (earwig--with-command-place earwig--stream-target
+        (cl-loop for (command . more) on commands
+                 do (earwig--stream-woken-command
+                     command
+                     (cond ((not more) kind)
+                           ((eq earwig-repeated-wake-word 'start-over) 'drop)
+                           (t 'if-complete))))))))
 
 (defun earwig--log-woken-split (raw clean split commands kind start)
   "Log how the transcription RAW of the segment at START was split.
@@ -1520,16 +1546,18 @@ In BUFFER, by default where the dictation goes."
   (setq buffer (or buffer (marker-buffer earwig--stream-target)))
   (cond
    ((eq kind 'drop)
-    (earwig--log-message "Voice command dropped: %s" (earwig--command-text command)))
+    (earwig--log-message "Voice command dropped: %s"
+                         (earwig--command-shown (earwig--command-text command))))
    ((earwig--strip-cancel-word command)
     (earwig--act-on-command command buffer))
    ((and (eq kind 'if-complete) (not (earwig--command-complete-p command)))
     (earwig--log-message "Voice command dropped, not complete: %s"
-                         (earwig--command-text command)))
+                         (earwig--command-shown (earwig--command-text command))))
    ((earwig-find-commands command)
     (earwig--act-on-command command buffer))
    (t
-    (earwig--log-message "No voice command for \"%s\"" (earwig--no-command command buffer)))))
+    (earwig--log-message "No voice command for %s"
+                         (earwig--command-shown (earwig--no-command command buffer) t)))))
 
 ;;;; Inserting
 
@@ -1558,8 +1586,11 @@ See `earwig--follow-point'.  The segment being spoken ends where point
 moved (`earwig--stream-cut-at-move').  The ones spoken already still go
 where the dictation was, where their provisional text shows;
 `earwig--stream-move-on' moves on after them.  Once recording has
-stopped, everything has been spoken."
-  (when (earwig-stream-recording-p)
+stopped, everything has been spoken.  Not while a command is being
+said, which runs where it was started (`earwig--command-place'): point
+moved then counts once it's over, unless the command runs, and the
+dictation goes on where that leaves point."
+  (when (and (earwig-stream-recording-p) (not (earwig--stream-in-command-p)))
     (let* ((last (car (last earwig--stream-moves)))
            (place (copy-marker (if last (cdr last) earwig--stream-target) t)))
       (if (not (earwig--follow-point place))
@@ -1580,12 +1611,11 @@ stopped, everything has been spoken."
 If it has speech, it's cut at the quietest moment of the last 0.3 s
 measured, and queued; what's after that starts the next one.  Without
 any audio measured to cut, the segment being spoken is left whole, to
-go where point was.  A command after Pincer's wake word isn't cut, but
-goes where point moved, where it runs anyway."
+go where point was.  Never a command, see `earwig--stream-follow-point'."
   (let ((frames (min 10 (/ (max 0 (- earwig--stream-read earwig--stream-segment-start))
                            earwig--stream-frame-bytes))))
     (cond
-     ((or (not earwig--stream-speech) (earwig--stream-command-segment-p))
+     ((not earwig--stream-speech)
       earwig--stream-segment-start)
      ((< frames 1)
       (1+ earwig--stream-segment-start))
@@ -1670,7 +1700,9 @@ unless point had moved.  Point follows the text."
   (earwig--stream-move-on start)
   (let* ((target earwig--stream-target)
          (buffer (marker-buffer target))
-         (text (and buffer (earwig--process-text raw buffer (marker-position target)))))
+         ;; A command after a wake word in it, with sox, runs there
+         (text (and buffer (earwig--with-command-place target
+                             (earwig--process-text raw buffer (marker-position target))))))
     (when text
       (unless earwig--stream-change-group
         (setq earwig--stream-change-group (prepare-change-group buffer))
