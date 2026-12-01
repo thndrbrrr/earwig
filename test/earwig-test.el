@@ -2113,16 +2113,19 @@ From a file in place of the microphone."
 (ert-deftest earwig-test-default-keys ()
   (let ((system-type 'gnu/linux))
     (should (equal (earwig--default-keys 'toggle)
-                   '(("<f7>" . dictate) ("<kp-0>" . dictate)
+                   '(("<f7>" . dictate) ("<kp-0>" . dictate) ("<kp-insert>" . dictate)
                      ("<f8>" . command) ("<kp-enter>" . command))))
-    (should (equal (earwig--default-keys 'correct) '("<f9>" "<kp-decimal>")))
+    (should (equal (earwig--default-keys 'correct) '("<f9>" "<kp-decimal>" "<kp-delete>")))
     ;; Each a key `keymap-set' takes
     (dolist (key (append (mapcar #'car (earwig--default-keys 'toggle))
                          (earwig--default-keys 'correct)))
       (should (key-valid-p key))))
   (let ((system-type 'darwin))
     (should (equal (caar (earwig--default-keys 'toggle)) "s-d"))
-    (should (equal (car (earwig--default-keys 'correct)) "s-e"))))
+    (should (equal (car (earwig--default-keys 'correct)) "s-e"))
+    ;; No NumLock on a Mac
+    (should-not (assoc "<kp-insert>" (earwig--default-keys 'toggle)))
+    (should-not (member "<kp-delete>" (earwig--default-keys 'correct)))))
 
 (ert-deftest earwig-test-input-devices ()
   (let ((pactl "49\talsa_output.pci-0000_00_1f.3.analog-stereo.monitor\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED

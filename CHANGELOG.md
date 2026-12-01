@@ -32,6 +32,7 @@
 
 - **Dictation before a sentence's period** ending with "?" or "!" now ends the sentence with it, instead of losing it; dictation at the start of a sentence that doesn't end one, as "Honestly,", leaves the next word without its capital.
 - **"go into this sentence"** goes before its period, so dictation continues the sentence.
+- **Keypad 0 and keypad "." on Linux with NumLock off** dictate and correct, as with it on, instead of toggling overwrite mode and deleting a character.
 - **"undo" said twice** undid and then redid, as each voice command starts a new undo sequence. It now goes further back each time; "redo" redoes.
 
 ## 0.3.0

@@ -208,7 +208,8 @@ unbound; bindings of your own stay."
 Each is (KEY . MODE), KEY as for `keymap-set' and MODE `dictate' or
 `command'.  By default Cmd-d and keypad 0 dictate, and Cmd-f and keypad
 Enter give a command; on Linux, where the desktop keeps Super (Cmd) for
-itself, F7 and F8 take Cmd's place.  Holding one down counts as a
+itself, F7 and F8 take Cmd's place, and keypad 0 dictates with NumLock
+off too (<kp-insert>).  Holding one down counts as a
 single press, unless it's a push-to-talk key too, see
 `earwig-push-to-talk'.  Set with `setopt' or Customize; after `setq',
 the keys change the next time `earwig-mode' is turned on."
@@ -241,7 +242,8 @@ Set as `earwig-toggle-keys'."
 
 (defcustom earwig-correct-keys (earwig--default-keys 'correct)
   "Keys for `earwig-correct' in `earwig-mode-map', as for `keymap-set'.
-By default Cmd-e, or F9 on Linux, and keypad \".\".
+By default Cmd-e, or F9 on Linux, and keypad \".\" (on Linux with
+NumLock off too, <kp-delete>).
 Set as `earwig-toggle-keys'."
   :type '(repeat key)
   :set #'earwig--set-keys)

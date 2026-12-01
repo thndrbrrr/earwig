@@ -185,12 +185,16 @@ Toggle keys as for `earwig-toggle-keys', correct keys as for
 `earwig-correct-keys'.  On macOS they're on Cmd, which Emacs calls
 Super, s-.  Elsewhere Super is the logo key the desktop keeps for
 itself, so they're function keys.  The keypad keys are the same
-everywhere."
+everywhere, and elsewhere also as they come with NumLock off: keypad 0
+as <kp-insert>, which would toggle `overwrite-mode', and keypad \".\" as
+<kp-delete>.  A Mac keyboard has no NumLock."
   (let ((mac (eq system-type 'darwin)))
     (pcase which
       ('toggle `((,(if mac "s-d" "<f7>") . dictate) ("<kp-0>" . dictate)
+                 ,@(unless mac '(("<kp-insert>" . dictate)))
                  (,(if mac "s-f" "<f8>") . command) ("<kp-enter>" . command)))
-      ('correct (list (if mac "s-e" "<f9>") "<kp-decimal>")))))
+      ('correct `(,(if mac "s-e" "<f9>") "<kp-decimal>"
+                  ,@(unless mac '("<kp-delete>")))))))
 
 ;;;; Microphones
 
