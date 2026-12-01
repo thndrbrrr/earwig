@@ -4,7 +4,7 @@
 
 ;; Author: thndrbrrr <thndrbrrr@gmail.com>
 ;; Maintainer: thndrbrrr <thndrbrrr@gmail.com>
-;; Version: 0.3.0
+;; Version: 0.4.0
 ;; Package-Requires: ((emacs "29.1") (phony "4.0.0"))
 ;; URL: https://github.com/thndrbrrr/earwig
 ;; Keywords: convenience, multimedia, text, speech, dictation, voice
@@ -85,26 +85,43 @@
 (defcustom earwig-input-device "default"
   "Name of the microphone to record from, or \"default\".
 \"default\" is the input chosen in the system's sound settings.  Other
-names are those of the audio driver (see `earwig-audio-driver'): on
-macOS a CoreAudio device name, as \"Display Audio\", on Linux a
-PulseAudio source or an ALSA device.  `earwig-check-setup' lists the
-devices there are."
+names are those of the recorder.  Pincer's are those of
+`earwig-pincer --list-devices', or part of one.  sox's are those of its
+audio driver (see `earwig-audio-driver'): on macOS a CoreAudio device
+name, as \"Display Audio\", on Linux a PulseAudio source or an ALSA
+device.  `earwig-check-setup' lists the devices there are."
   :type '(choice (const :tag "System default" "default") (string :tag "Device name")))
+
+(defcustom earwig-pincer-command '("earwig-pincer")
+  "The command that starts Pincer, as a list of strings.
+Pincer is at https://github.com/thndrbrrr/earwig-pincer.  The program
+is looked for on `exec-path', unless it's given with its directory, as
+installed by the README's setup:
+
+  (setopt earwig-pincer-command
+          \='(\"~/.local/share/earwig-pincer/.venv/bin/earwig-pincer\"))
+
+Earwig adds --device with `earwig-input-device'; it takes effect when
+Pincer next starts.  Options such as --model and --threshold go here.
+With `earwig-recorder' `auto', Pincer records once the program is
+found."
+  :type '(choice (const :tag "Not set" nil) (repeat string)))
 
 (defcustom earwig-recorder 'auto
   "Recorder for dictation and commands: `auto', `pincer' or `sox'.
-`pincer' is Pincer, the helper that listens for a wake word
-\(experimental, earwig-pincer.el): it runs while `earwig-mode' is on,
-keeping the microphone open, so recording starts at once, and from a
-moment before the key was pressed (`earwig-pincer-key-pre-roll').  It
-needs `earwig-pincer-command'.  `sox' opens the microphone only while
-it records, and loses a fraction of a second at the start.  Both
-stream (`earwig-streaming').
+`pincer' is Pincer, the helper that also listens for a wake word
+\(earwig-pincer.el): it runs while `earwig-mode' is on, keeping the
+microphone open, so recording starts at once, and from a moment before
+the key was pressed (`earwig-pincer-key-pre-roll').  Its voice activity
+detector tells speech from noise.  It needs `earwig-pincer-command'.
+`sox' opens the microphone only while it records, and loses a fraction
+of a second at the start.  Both stream (`earwig-streaming').
 
-`auto' uses Pincer once `earwig-pincer-command' is set, and sox
-otherwise, or while Pincer is stopped (`earwig-pincer-stop')."
-  :type '(choice (const :tag "Pincer if it's set up, sox otherwise" auto)
-                 (const :tag "Pincer (experimental)" pincer)
+`auto' uses Pincer when the program of `earwig-pincer-command' is
+found, and sox otherwise, or while Pincer is stopped
+\(`earwig-pincer-stop'), as it is when it fails."
+  :type '(choice (const :tag "Pincer if it's installed, sox otherwise" auto)
+                 (const :tag "Pincer" pincer)
                  (const sox)))
 
 (defcustom earwig-recording-timeout 300
@@ -288,27 +305,41 @@ that of provisional text for a command given while dictating, unless
 (defvar earwig--record-start nil
   "Time the current recording's recorder process was started.")
 
-(defvar earwig-pincer-command)
 (defvar earwig-pincer--stopped)
+
+(defun earwig--pincer-program ()
+  "Return the program of `earwig-pincer-command' if it's there, or nil.
+Found on `exec-path', or, given with its directory, as that file."
+  (when-let* ((program (car earwig-pincer-command)))
+    (if (file-name-directory program)
+        (let ((file (expand-file-name program)))
+          (and (file-executable-p file) file))
+      (executable-find program))))
 
 (defun earwig--recorder ()
   "Return the recorder to use, `pincer' or `sox', per `earwig-recorder'."
   (if (eq earwig-recorder 'auto)
-      (if (and (bound-and-true-p earwig-pincer-command)
-               (not (bound-and-true-p earwig-pincer--stopped)))
+      (if (and (not (bound-and-true-p earwig-pincer--stopped))
+               (earwig--pincer-program))
           'pincer
         'sox)
     earwig-recorder))
 
 (defun earwig--recorder-ensure ()
   "Have the recorder ready to record, or signal a user error saying why not.
-Pincer is started, and waited for, if need be."
+Pincer is started, and waited for, if need be.  With `earwig-recorder'
+`auto', Pincer failing to start leaves it stopped, and sox records."
+  (when (eq (earwig--recorder) 'pincer)
+    (condition-case err
+        (earwig-pincer-ensure)
+      (error (unless (eq (earwig--recorder) 'sox)
+               (signal (car err) (cdr err))))))
   (pcase (earwig--recorder)
-    ('pincer (earwig-pincer-ensure))
+    ('pincer nil)
     ('sox
      (unless (executable-find "sox")
        (if (eq earwig-recorder 'auto)
-           (user-error "Nothing to record with: set up Pincer (`earwig-pincer-command'), or install sox (%s)"
+           (user-error "Nothing to record with: install Pincer (`earwig-pincer-command'), or sox (%s)"
                        (earwig--install-hint "sox"))
          (user-error "sox isn't installed: %s" (earwig--install-hint "sox")))))
     (recorder

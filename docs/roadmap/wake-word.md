@@ -343,5 +343,4 @@ VAD model is installed in `~/.local/share/orukeet/orukeet-cache/models`.
 - What the wake word does outside dictation: run one command, or start dictation too.
 - Language and packaging of the helper (Python with sounddevice was suggested), and how Earwig
   starts it, like `earwig-speech-server-command`.
-- Linux: whether the same helper works through PipeWire/PulseAudio (see
-  [linux-testing.md](linux-testing.md)).
+- Linux: whether the same helper works through PipeWire/PulseAudio. It does, on Debian 13.

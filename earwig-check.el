@@ -45,6 +45,7 @@
 (defvar earwig-hold-repeat-max)
 (defvar earwig-hold-release-delay)
 (declare-function earwig--recorder "earwig" ())
+(declare-function earwig--pincer-program "earwig" ())
 (declare-function earwig-pincer-record-test "earwig-pincer" (file seconds))
 (defvar earwig-pincer-command)
 
@@ -93,11 +94,9 @@
      ((not program)
       (list 'fail "Recorder" "pincer, but earwig-pincer-command isn't set"
             "install Pincer (https://github.com/thndrbrrr/earwig-pincer) and set earwig-pincer-command"))
-     ((not (if (file-name-directory program)
-               (file-executable-p (expand-file-name program))
-             (executable-find program)))
+     ((not (earwig--pincer-program))
       (list 'fail "Recorder" (format "pincer, but %s isn't found" program)
-            "set earwig-pincer-command"))
+            "install Pincer (https://github.com/thndrbrrr/earwig-pincer), or set earwig-pincer-command to where it is"))
      (t (list 'ok "Recorder" (format "pincer (%s)" (string-join earwig-pincer-command " ")))))))
 
 (defun earwig--check-server-command ()

@@ -3,8 +3,8 @@
 Nothing in this document exists yet, beyond the placeholders listed below. Earwig runs on macOS
 and Linux. It was agreed that Windows comes later, as a roadmap item. The work that made Earwig
 work on more than one OS took Windows into account, so that what's left is filling in and testing
-the Windows branches of earwig-platform.el. Linux is tested by
-[linux-testing.md](linux-testing.md).
+the Windows branches of earwig-platform.el. Linux was tested by hand on Debian 13 with
+PulseAudio (through PipeWire), recording with Pincer and with sox.
 
 ## Background: what's there
 
@@ -75,7 +75,7 @@ What may not carry over:
 5. Check Pincer's recording on Windows (PortAudio), as the other recorder.
 6. Check that F7, F8 and F9 reach Emacs. Check that the speech server can be started and stopped
    from Emacs with `earwig-speech-server-command`.
-7. A test plan like [linux-testing.md](linux-testing.md), then the README's setup for Windows.
+7. A test plan by hand, as Linux had, then the README's setup for Windows.
 
 ## Options considered
 

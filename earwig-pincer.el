@@ -23,7 +23,7 @@
 
 ;;; Commentary:
 
-;; Experimental.  Pincer, a helper program
+;; Pincer, a helper program
 ;; (https://github.com/thndrbrrr/earwig-pincer), records the microphone all the time, keeps the
 ;; last few seconds, and listens for a wake word with openWakeWord,
 ;; using a few percent of one core.  `earwig-pincer-command' starts
@@ -31,7 +31,8 @@
 ;; on its own or both:
 ;;
 ;; - The recorder, `pincer' in `earwig-recorder', and what `auto'
-;;   picks once `earwig-pincer-command' is set; sox records otherwise.
+;;   picks when the program of `earwig-pincer-command' is found; sox
+;;   records otherwise, and when Pincer fails.
 ;;   Its audio is always flowing, so a recording loses nothing at its
 ;;   start, and begins `earwig-pincer-key-pre-roll' seconds before the
 ;;   key was pressed.  It streams as sox does.  Runs while `earwig-mode'
@@ -93,18 +94,27 @@
   :group 'earwig
   :prefix "earwig-pincer")
 
-(defcustom earwig-pincer-command nil
-  "The command that starts Pincer, as a list of strings.
-Pincer is at https://github.com/thndrbrrr/earwig-pincer.  Installed as
-its README says:
+(defcustom earwig-pincer-model "zelda"
+  "Pincer's wake-word model: a name Pincer knows, or an .onnx file.
+\"zelda\" hears \"Zelda\".  Pincer also knows openWakeWord's
+pre-trained models, as \"hey_jarvis\", and downloads a model it knows
+the first time it's used.  `earwig-wake-words' must be the model's
+words.  Nil leaves it to Pincer, and --model in `earwig-pincer-command'
+takes its place.  Takes effect when Pincer next starts."
+  :type '(choice (const :tag "Pincer's default" nil) (string :tag "Name or file")))
 
-  (setopt earwig-pincer-command \\='(\"earwig-pincer\" \"--model\" \"hey_jarvis\"))
+(defcustom earwig-pincer-threshold nil
+  "Score from 0 to 1 at which Pincer takes a sound for the wake word.
+Nil for the model's own: 0.025 for zelda, and Pincer's default, 0.5,
+for openWakeWord's models and files of your own.  Higher misses the
+wake word more often; lower takes other words for it more often.
+--threshold in `earwig-pincer-command' takes its place.  Takes effect
+when Pincer next starts."
+  :type '(choice (const :tag "The model's" nil) number))
 
-Earwig adds --device with `earwig-input-device'; it takes effect when
-Pincer next starts.  Options such as --model and --threshold go
-here.  Once this is set, Pincer is the recorder too, unless
-`earwig-recorder' says otherwise."
-  :type '(choice (const :tag "Not set" nil) (repeat string)))
+(defconst earwig-pincer--thresholds '(("zelda" . 0.025))
+  "Thresholds that suit models Pincer knows, by name.
+See `earwig-pincer-threshold'.")
 
 (defcustom earwig-pincer-key-pre-roll 0.25
   "Seconds before a recording starts that the `pincer' recorder records from.
@@ -166,8 +176,7 @@ It's wanted while `earwig-mode' is on, with `earwig-listen-mode' or the
   "Start Pincer, saying with what command."
   (unless earwig-pincer-command
     (user-error "Set `earwig-pincer-command' to start earwig-pincer"))
-  (let ((command (append earwig-pincer-command
-                         (list "--device" (or earwig-input-device "default")))))
+  (let ((command (earwig-pincer--command)))
     (message "Starting Pincer: %s" (combine-and-quote-strings command))
     (earwig-pincer--log "#" (concat "start: " (combine-and-quote-strings command)))
     (setq earwig-pincer--pending ""
@@ -180,6 +189,27 @@ It's wanted while `earwig-mode' is on, with `earwig-listen-mode' or the
                         :stderr (get-buffer-create " *earwig-pincer*")
                         :filter #'earwig-pincer--filter
                         :sentinel #'earwig-pincer--sentinel))))
+
+(defun earwig-pincer--command ()
+  "Return the command that starts Pincer.
+`earwig-pincer-command', with --model and --threshold from
+`earwig-pincer-model' and `earwig-pincer-threshold' unless it has them
+already, and --device from `earwig-input-device'."
+  (let* ((args (cdr earwig-pincer-command))
+         (model (or (cadr (member "--model" args)) earwig-pincer-model))
+         (threshold (or earwig-pincer-threshold
+                        (cdr (assoc model earwig-pincer--thresholds)))))
+    (append (list (or (earwig--pincer-program) (car earwig-pincer-command)))
+            args
+            (when (and earwig-pincer-model (not (member "--model" args)))
+              (list "--model"
+                    ;; A file, rather than a name Pincer knows
+                    (if (or (file-name-directory model) (string-suffix-p ".onnx" model))
+                        (expand-file-name model)
+                      model)))
+            (when (and threshold (not (member "--threshold" args)))
+              (list "--threshold" (number-to-string threshold)))
+            (list "--device" (or earwig-input-device "default")))))
 
 (defun earwig-pincer-ensure ()
   "Have Pincer running and ready, starting it and waiting if need be.
@@ -333,11 +363,19 @@ MARK is \"<\" for what Pincer wrote, \">\" for what Earwig sent it, and
     (earwig-pincer--stopped)
     (when (earwig-pincer--wanted-p)
       (let ((output (earwig-pincer--stderr))
-            (listening (bound-and-true-p earwig-listen-mode)))
+            (listening (bound-and-true-p earwig-listen-mode))
+            ;; With `auto', sox records until Pincer is started again
+            (sox (eq earwig-recorder 'auto)))
         (when listening
           (setq earwig-listen-mode nil))
-        (message "%sPincer stopped%s"
+        (when sox
+          (setq earwig-pincer--stopped t))
+        (message "%sPincer stopped%s%s"
                  (if listening "Earwig listen mode off: " "")
+                 (if sox
+                     (substitute-command-keys
+                      ", so Earwig records with sox until \\[earwig-pincer-start]")
+                   "")
                  (if (string-empty-p output) "" (concat ": " output)))))))
 
 ;;;; Recording: the `pincer' recorder, and commands after the wake word

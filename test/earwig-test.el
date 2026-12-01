@@ -507,7 +507,7 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
       (with-temp-buffer
         ;; With a command key, a wake word said anyway is dropped
         (let ((earwig--mode 'command))
-          (should-not (earwig--process-text "Okay, go to top." (current-buffer) 1))
+          (should-not (earwig--process-text "Zelda, go to top." (current-buffer) 1))
           (should (equal (cadr ran) "go to top."))
           (setq ran nil)
           (should-not (earwig--process-text "Go to top and then save, cancel." (current-buffer) 1))
@@ -515,8 +515,8 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
         ;; After a wake word: neither run nor dictated
         (let ((earwig--mode 'dictate)
               (earwig-wake-word-commands t))
-          (should-not (earwig--process-text "Okay, go to top, never mind." (current-buffer) 1))
-          (should-not (earwig--process-text "Okay, cancel." (current-buffer) 1))
+          (should-not (earwig--process-text "Zelda, go to top, never mind." (current-buffer) 1))
+          (should-not (earwig--process-text "Zelda, cancel." (current-buffer) 1))
           (should-not ran)
           ;; Without one it's dictation
           (should (equal (earwig--process-text "We had to cancel." (current-buffer) 1)
@@ -525,7 +525,7 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
 (ert-deftest earwig-test-provisional-command-text ()
   (let ((earwig-command-icon ">")
         (earwig-provisional-chain-mark nil))
-    (let ((text (earwig--provisional-command-text "Okay, go to top and then sav")))
+    (let ((text (earwig--provisional-command-text "Zelda, go to top and then sav")))
       (should (equal (substring-no-properties text) "go to top > sav"))
       ;; What isn't a command yet is grey
       (should-not (get-text-property 0 'face text))
@@ -534,7 +534,7 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
     (should (equal (substring-no-properties (earwig--provisional-command-text "go to top" t))
                    "go to top"))
     (should (equal (substring-no-properties
-                    (earwig--provisional-command-text "okay, go to top" t))
+                    (earwig--provisional-command-text "zelda, go to top" t))
                    "go to top"))
     ;; Cancelled: struck through
     (let ((text (earwig--provisional-command-text "go to top and then save, never mind." t)))
@@ -636,7 +636,7 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
         ran)
     (cl-letf (((symbol-function 'run-at-time)
                (lambda (_time _repeat function &rest args) (setq ran (cons function args)))))
-      (should-not (earwig--process-text "Okay, delete last word and then go to top."
+      (should-not (earwig--process-text "Zelda, delete last word and then go to top."
                                           (current-buffer) (point))))
     (should (equal ran (list #'earwig--run-command-in "delete last word and then go to top."
                              (current-buffer))))))
@@ -690,7 +690,7 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
                ((symbol-function 'message) #'ignore))
        (earwig-test-buffer "|" #'fundamental-mode
          (let ((earwig--mode 'dictate))
-           (earwig--process-text "Okay, select last sentence, and then cut that."
+           (earwig--process-text "Zelda, select last sentence, and then cut that."
                                  (current-buffer) (point))
            ;; Dictation isn't a command
            (earwig--process-text "Hello there." (current-buffer) (point)))
@@ -718,12 +718,12 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
          (should (equal (earwig--process-text "Kurt said, comma quote, hi quote." (current-buffer)
                                               (point))
                         "Kurt said, \"Hi.\""))
-         (should-not (earwig--process-text "Okay, go to top." (current-buffer) (point)))
+         (should-not (earwig--process-text "Zelda, go to top." (current-buffer) (point)))
          (let ((buffer-read-only t))
            (earwig--process-text "Hi." (current-buffer) (point)))))
      (should (equal (earwig-test-log-lines "heard")
                     '("\"Kurt said, comma quote, hi quote.\" => \"Kurt said, \\\"Hi.\\\"\""
-                      "\"Okay, go to top.\" => command"
+                      "\"Zelda, go to top.\" => command"
                       "\"Hi.\" => nothing inserted"))))))
 
 (ert-deftest earwig-test-log-cleanup ()
@@ -737,9 +737,9 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
                ((symbol-function 'run-at-time) #'ignore))
        (earwig-test-buffer "It is here|\nMore." #'fundamental-mode
          (earwig--process-text "Um, the moon base, comma, is fine." (current-buffer) (point))
-         (earwig--process-text "Okay, guru line three." (current-buffer) (point))
+         (earwig--process-text "Zelda, guru line three." (current-buffer) (point))
          ;; Nothing to log for a command that needs no cleanup
-         (earwig--process-text "Okay, go to top." (current-buffer) (point)))
+         (earwig--process-text "Zelda, go to top." (current-buffer) (point)))
        (earwig-test-buffer "It is here.|" #'fundamental-mode
          (earwig--process-text "Comma, and more." (current-buffer) (point))))
      (should (equal (earwig-test-log-lines "cleanup")
@@ -824,7 +824,7 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
   (should (earwig-heard-words-p "42")))
 
 (ert-deftest earwig-test-wake-word ()
-  (should (equal (earwig--strip-wake-word "Okay, delete that") "delete that"))
+  (should (equal (earwig--strip-wake-word "Zelda, delete that") "delete that"))
   (should-not (earwig--strip-wake-word "delete that")))
 
 ;;;; Editing
@@ -2802,6 +2802,42 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
                         "pincer<   {\"event\": \"ready\"}"
                         "pincer<   {\"event\": \"wake\", \"position\": 8000}")))))))
 
+(ert-deftest earwig-test-pincer-command ()
+  "Pincer starts with the model and threshold, unless the command has them."
+  (let ((earwig-pincer-command '("earwig-pincer"))
+        (earwig-pincer-model "zelda")
+        (earwig-pincer-threshold nil)
+        (earwig-input-device "default"))
+    (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) nil)))
+      ;; The defaults: zelda, with the threshold that suits it
+      (should (equal (earwig-pincer--command)
+                     '("earwig-pincer" "--model" "zelda" "--threshold" "0.025"
+                       "--device" "default")))
+      ;; Another model, with Pincer's threshold, or one of your own
+      (let ((earwig-pincer-model "hey_jarvis"))
+        (should (equal (earwig-pincer--command)
+                       '("earwig-pincer" "--model" "hey_jarvis" "--device" "default")))
+        (let ((earwig-pincer-threshold 0.3))
+          (should (equal (earwig-pincer--command)
+                         '("earwig-pincer" "--model" "hey_jarvis" "--threshold" "0.3"
+                           "--device" "default")))))
+      ;; A file, expanded
+      (let ((earwig-pincer-model "~/models/zelda.onnx"))
+        (should (equal (nth 2 (earwig-pincer--command))
+                       (expand-file-name "~/models/zelda.onnx"))))
+      ;; Left to Pincer
+      (let ((earwig-pincer-model nil))
+        (should (equal (earwig-pincer--command) '("earwig-pincer" "--device" "default"))))
+      ;; The command's own win
+      (let ((earwig-pincer-command '("earwig-pincer" "--model" "x.onnx" "--threshold" "0.1")))
+        (should (equal (earwig-pincer--command)
+                       '("earwig-pincer" "--model" "x.onnx" "--threshold" "0.1"
+                         "--device" "default"))))
+      (let ((earwig-pincer-command '("earwig-pincer" "--model" "zelda")))
+        (should (equal (earwig-pincer--command)
+                       '("earwig-pincer" "--model" "zelda" "--threshold" "0.025"
+                         "--device" "default")))))))
+
 (ert-deftest earwig-test-pincer-stop ()
   "Pincer stopped by hand is gone, with listen mode, and stays stopped, saying how to record."
   (let ((earwig-mode t)
@@ -3157,7 +3193,7 @@ the speech server or Pincer."
        (cl-letf (((symbol-function 'run-at-time)
                   (lambda (_time _repeat function &rest args) (setq ran (cons function args)))))
          (earwig--stream-insert "One two." 0)
-         (earwig--stream-insert "Okay, delete last word." 100))
+         (earwig--stream-insert "Zelda, delete last word." 100))
        (should (equal (buffer-string) "One two."))
        (apply ran)
        (should (equal (buffer-string) "One."))
@@ -3263,7 +3299,7 @@ and functions run later in `earwig-test-later'."
             (earwig-wake-word-commands-end-at-pause t))
         (earwig-test-say '(20 . 20) '(30 . 3000))
         ;; Its provisional text, of all the speech
-        (earwig--stream-show-provisional "Okay, delete last word." 0 earwig--stream-read)
+        (earwig--stream-show-provisional "Zelda, delete last word." 0 earwig--stream-read)
         (should (eq earwig--command-heard t))
         (earwig-test-say '(25 . 20))
         ;; Cut after 0.6 s, in the middle of the pause, and run as heard,
@@ -3275,7 +3311,7 @@ and functions run later in `earwig-test-later'."
         ;; Not while it isn't complete: it ends as dictation then
         (setq earwig--stream-segment-start earwig--stream-read)
         (earwig-test-say '(30 . 3000))
-        (earwig--stream-show-provisional "Okay, go to line" earwig--stream-segment-start
+        (earwig--stream-show-provisional "Zelda, go to line" earwig--stream-segment-start
                                          earwig--stream-read)
         (let ((start earwig--stream-segment-start))
           (earwig-test-say '(25 . 20))
@@ -3288,7 +3324,7 @@ and functions run later in `earwig-test-later'."
           (setq earwig--stream-segment-start earwig--stream-read
                 earwig-test-sent nil)
           (earwig-test-say '(30 . 3000))
-          (earwig--stream-show-provisional "Okay, go to top." earwig--stream-segment-start
+          (earwig--stream-show-provisional "Zelda, go to top." earwig--stream-segment-start
                                            earwig--stream-read)
           (let ((start earwig--stream-segment-start))
             (earwig-test-say '(25 . 20))
@@ -3544,7 +3580,7 @@ middle of speech."
        (cl-letf (((symbol-function 'run-at-time)
                   (lambda (_time _repeat function &rest args) (setq ran (cons function args)))))
          (earwig--stream-insert "Two." 0)
-         (earwig--stream-insert "Okay, go to top." 100))
+         (earwig--stream-insert "Zelda, go to top." 100))
        ;; The next sentence is being said as the command runs
        (setq earwig--stream-segment-start 200
              earwig--stream-speech t)
@@ -3566,12 +3602,12 @@ middle of speech."
        (cl-letf (((symbol-function 'run-at-time)
                   (lambda (_time _repeat function &rest args) (setq ran (cons function args)))))
          (earwig--stream-insert "That's the plan for today." 0)
-         (earwig--stream-insert "Okay, select last sentence and then format bold." 100)
+         (earwig--stream-insert "Zelda, select last sentence and then format bold." 100)
          (apply ran)
          (should (equal (buffer-string) "*That's the plan for today.*"))
          (earwig--stream-insert "Next, the budget needs work." 200)
          (should (equal (buffer-string) "*That's the plan for today.* Next, the budget needs work."))
-         (earwig--stream-insert "Okay, scratch that." 300)
+         (earwig--stream-insert "Zelda, scratch that." 300)
          (apply ran)
          (should (equal (buffer-string) "*That's the plan for today.*")))))))
 
@@ -3583,7 +3619,7 @@ middle of speech."
      (let ((earwig-wake-word-commands t))
        ;; The segment at 0 is still being transcribed as the next one shows
        (setq earwig--stream-segment-start 100)
-       (earwig--stream-show-provisional "Okay." 100 200)
+       (earwig--stream-show-provisional "Zelda." 100 200)
        (should (equal (overlay-get earwig--stream-overlay 'before-string) "\u25b6"))
        (earwig--stream-insert "That's the plan for today." 0)
        (should (equal (buffer-string) "That's the plan for today."))
@@ -3603,12 +3639,12 @@ middle of speech."
              earwig--stream-segment-start 0)
        (earwig--stream-show-provisional "There we go" 0)
        (should (string-match-p "REC" (earwig--mode-line)))
-       (earwig--stream-show-provisional "Okay, save" 0)
+       (earwig--stream-show-provisional "Zelda, save" 0)
        (should (string-match-p "CMD" (earwig--mode-line)))
        (cl-letf (((symbol-function 'save-buffer) (lambda () (interactive) (setq saved t)))
                  ((symbol-function 'run-at-time)
                   (lambda (_time _repeat function &rest args) (setq ran (cons function args)))))
-         (earwig--stream-transcribed t "Okay, save." 0)
+         (earwig--stream-transcribed t "Zelda, save." 0)
          ;; Still CMD until the command has run, then REC
          (should (string-match-p "CMD" (earwig--mode-line)))
          (apply ran))
@@ -3616,9 +3652,9 @@ middle of speech."
        (should (string-match-p "REC" (earwig--mode-line)))
        ;; And when no command matches after all
        (setq earwig--stream-segment-start 100)
-       (earwig--stream-show-provisional "Okay, banana" 100)
+       (earwig--stream-show-provisional "Zelda, banana" 100)
        (should (string-match-p "CMD" (earwig--mode-line)))
-       (earwig--stream-transcribed t "Okay, banana." 100)
+       (earwig--stream-transcribed t "Zelda, banana." 100)
        (should (string-match-p "REC" (earwig--mode-line)))))))
 
 (ert-deftest earwig-test-stream-command-echo-area ()
@@ -3632,7 +3668,7 @@ middle of speech."
            (earwig-recording-icon "D"))
        (setq earwig--stream-segment-start 0)
        (cl-letf (((symbol-function 'message) #'ignore))
-         (earwig--stream-show-provisional "Okay, go to top" 0)
+         (earwig--stream-show-provisional "Zelda, go to top" 0)
          (should-not (and earwig--stream-overlay
                           (overlay-get earwig--stream-overlay 'before-string)))
          (should (equal (substring-no-properties earwig--stream-echo) "C go to top"))
@@ -3655,19 +3691,19 @@ middle of speech."
            (earwig-provisional-chain-mark "->"))
        (setq earwig--stream-segment-start 0)
        (dolist (case '(("There we go." " D There we go.")
-                       ("Okay" " C")
-                       ("Okay, select last sentence and then cu" " C select last sentence -> cu")
-                       ("Okay, select last sentence and then cut that and then go to top."
+                       ("Zelda" " C")
+                       ("Zelda, select last sentence and then cu" " C select last sentence -> cu")
+                       ("Zelda, select last sentence and then cut that and then go to top."
                         " C select last sentence -> cut that -> go to top")
                        ;; Not before a part that's no command
-                       ("Okay, replace and then with so." " C replace and then with so")))
+                       ("Zelda, replace and then with so." " C replace and then with so")))
          (earwig--stream-show-provisional (car case) 0)
          (should (equal (substring-no-properties
                          (overlay-get earwig--stream-overlay 'before-string))
                         (cadr case))))
        ;; The chain mark is the command icon by default
        (let ((earwig-provisional-chain-mark nil))
-         (earwig--stream-show-provisional "Okay, go to top and then save" 0)
+         (earwig--stream-show-provisional "Zelda, go to top and then save" 0)
          (should (equal (substring-no-properties
                          (overlay-get earwig--stream-overlay 'before-string))
                         " C go to top C save")))
@@ -3754,20 +3790,73 @@ middle of speech."
           (should (eq (car (car (earwig--check-microphone))) (cadr case))))))))
 
 (ert-deftest earwig-test-recorder-auto ()
-  "`auto' records with Pincer once it's set up and not stopped, with sox otherwise."
+  "`auto' records with Pincer when it's found and not stopped, with sox otherwise."
   (let ((earwig-recorder 'auto)
-        (earwig-pincer-command nil)
-        (earwig-pincer--stopped nil))
-    (should (eq (earwig--recorder) 'sox))
-    (setq earwig-pincer-command '("earwig-pincer"))
-    (should (eq (earwig--recorder) 'pincer))
-    ;; Stopped by hand: sox meanwhile
-    (setq earwig-pincer--stopped t)
-    (should (eq (earwig--recorder) 'sox))
-    ;; Chosen, whatever is set up
-    (setq earwig-pincer--stopped nil)
-    (let ((earwig-recorder 'sox))
-      (should (eq (earwig--recorder) 'sox)))))
+        (earwig-pincer-command '("earwig-pincer"))
+        (earwig-pincer--stopped nil)
+        (found nil))
+    (cl-letf (((symbol-function 'executable-find)
+               (lambda (program &rest _) (and found (equal program "earwig-pincer")
+                                              "/usr/local/bin/earwig-pincer"))))
+      ;; Not installed
+      (should (eq (earwig--recorder) 'sox))
+      (setq found t)
+      (should (eq (earwig--recorder) 'pincer))
+      ;; Stopped by hand, or after failing: sox meanwhile
+      (setq earwig-pincer--stopped t)
+      (should (eq (earwig--recorder) 'sox))
+      (setq earwig-pincer--stopped nil)
+      ;; Not set
+      (let ((earwig-pincer-command nil))
+        (should (eq (earwig--recorder) 'sox)))
+      ;; Chosen, whatever is installed
+      (let ((earwig-recorder 'sox))
+        (should (eq (earwig--recorder) 'sox))))
+    ;; Given with its directory, as the README installs it
+    (let* ((dir (make-temp-file "earwig-test-pincer" t))
+           (program (expand-file-name "earwig-pincer" dir)))
+      (unwind-protect
+          (let ((earwig-pincer-command (list program)))
+            (should (eq (earwig--recorder) 'sox))
+            (with-temp-file program (insert "#!/bin/sh\n"))
+            (set-file-modes program #o755)
+            (should (eq (earwig--recorder) 'pincer))
+            (should (equal (earwig--pincer-program) program)))
+        (delete-directory dir t)))))
+
+(ert-deftest earwig-test-recorder-auto-pincer-fails ()
+  "With `auto', Pincer exiting by itself leaves it stopped, and sox records."
+  (let ((earwig-mode t)
+        (earwig-listen-mode nil)
+        (earwig-recorder 'auto)
+        (earwig-pincer-command '("earwig-pincer"))
+        (earwig-pincer--stopped nil)
+        (earwig-pincer--ready nil)
+        (earwig-pincer--recording nil)
+        (messages nil))
+    (cl-letf (((symbol-function 'executable-find)
+               (lambda (program &rest _) (and (member program '("earwig-pincer" "sox"))
+                                              (concat "/usr/bin/" program))))
+              ((symbol-function 'message)
+               (lambda (format &rest args) (push (apply #'format format args) messages)))
+              ;; Exits at once, as Pincer does when it can't open the microphone
+              ((symbol-function 'earwig-pincer--start)
+               (lambda ()
+                 (setq earwig-pincer--process
+                       (make-process :name "earwig-test-pincer" :command '("false")
+                                     :connection-type 'pipe :noquery t
+                                     :sentinel #'earwig-pincer--sentinel)))))
+      (should (eq (earwig--recorder) 'pincer))
+      (earwig--recorder-ensure)
+      (should earwig-pincer--stopped)
+      (should (eq (earwig--recorder) 'sox))
+      (should (cl-some (lambda (m) (string-match-p "\\`Pincer stopped, so Earwig records with sox until " m))
+                       messages))
+      ;; Chosen, it isn't left for sox
+      (setq earwig-pincer--stopped nil)
+      (let ((earwig-recorder 'pincer))
+        (should-error (earwig--recorder-ensure))
+        (should-not earwig-pincer--stopped)))))
 
 (ert-deftest earwig-test-recorder-ensure ()
   "Recording says what to install when there's nothing to record with."
@@ -3776,7 +3865,7 @@ middle of speech."
         (earwig-pincer--stopped nil))
     (cl-letf (((symbol-function 'executable-find) (lambda (program) (equal program "brew"))))
       (let ((earwig-recorder 'auto))
-        (should (string-match-p "\\`Nothing to record with: set up Pincer.*brew install sox"
+        (should (string-match-p "\\`Nothing to record with: install Pincer.*brew install sox"
                                 (cadr (should-error (earwig--recorder-ensure) :type 'user-error)))))
       (let ((earwig-recorder 'sox))
         (should (string-match-p "\\`sox isn.t installed: brew install sox\\'"
@@ -3875,11 +3964,11 @@ several finished requests at once and run their callbacks in any order."
     (cl-letf (((symbol-function 'face-foreground)
                (lambda (face &rest _) (and (eq face 'earwig-mode-line-command) "red"))))
       ;; Before anything follows the wake word, too
-      (dolist (text '("Okay" "Okay, save the file"))
+      (dolist (text '("Zelda" "Zelda, save the file"))
         (should (equal (earwig--provisional-face text)
                        '(earwig-provisional-command (:foreground "red") earwig-provisional))))))
   (let ((earwig-wake-word-commands nil))
-    (should (eq (earwig--provisional-face "Okay, save") 'earwig-provisional))))
+    (should (eq (earwig--provisional-face "Zelda, save") 'earwig-provisional))))
 
 (ert-deftest earwig-test-wav-header ()
   (should (= (length (earwig--wav-header 100)) 44)))

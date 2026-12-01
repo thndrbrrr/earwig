@@ -63,21 +63,23 @@
 (declare-function consult-org-heading "consult-org" (&optional match scope))
 (declare-function earwig--mode-keys "earwig" (mode))
 
-(defcustom earwig-wake-words '("okay" "ok")
-  "Wake words: words that give a command while dictating.
-See `earwig-wake-word-commands'.  A wake word may be several words, as
-\"hey jarvis\", and there may be several.  With `earwig-listen-mode',
-they're also the words Pincer listens for, as they're transcribed:
-set them to the words of Pincer's model (`earwig-pincer-command'),
-e.g. \='(\"hey jarvis\") for the pre-trained hey_jarvis model.  Earwig
+(defcustom earwig-wake-words '("zelda")
+  "Wake words: words that give a command, as they're transcribed.
+\"Zelda\", the word Pincer's model listens for by default.  In
+hands-free mode (`earwig-listen-mode') Pincer hears it, and a command
+follows; while dictating, it gives a command too, see
+`earwig-wake-word-commands'.  A wake word may be several words, as
+\"hey jarvis\", and there may be several.  With another model
+\(--model in `earwig-pincer-command'), set them to its words, e.g.
+\='(\"hey jarvis\") for the pre-trained hey_jarvis model.  Earwig
 doesn't check that they match."
   :type '(repeat string)
   :group 'earwig)
 
 (defcustom earwig-wake-word-commands t
   "Non-nil to give voice commands while dictating, starting with a wake word.
-Dictation carries on around them: pause, say \"okay, scratch that\" or a
-chain such as \"okay, select last sentence and then cut that\", pause,
+Dictation carries on around them: pause, say \"Zelda, scratch that\" or a
+chain such as \"Zelda, select last sentence and then cut that\", pause,
 and keep dictating, where point is then.  With `earwig-streaming' this
 works at every pause (see `earwig-dictation-pause'), otherwise only at
 the start of a recording; in hands-free mode (`earwig-listen-mode'),

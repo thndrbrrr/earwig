@@ -58,7 +58,7 @@
 ;;   ... with [a] comma          with a comma where each sentence ended
 ;; The sentence that follows loses its capital, unless it's a name or
 ;; "I"; sentences aren't joined across a blank line or into a list item
-;; or heading.  So when a pause split a sentence while streaming, "okay,
+;; or heading.  So when a pause split a sentence while streaming, "Zelda,
 ;; join last sentence" mends it without leaving dictation (see
 ;; `earwig-wake-word-commands').
 ;;

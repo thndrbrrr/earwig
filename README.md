@@ -6,11 +6,11 @@ Earwig is a dictation and voice commands package for Emacs, inspired by [Sacha C
 
 Earwig supports push-to-talk, streaming transcription that shows words as you say them, a grammar of editing commands, and corrections it learns. Speech is transcribed locally by [Orukeet](https://github.com/Oruk-AI/orukeet).
 
-Tap a key to talk and tap it again to stop, or use push-to-talk and hold the space bar down while you talk. Or go hands-free (experimental): with [Pincer](https://github.com/thndrbrrr/earwig-pincer), a wake word such as "hey Jarvis" gives a command, or starts and ends dictation, without a key. Dictation is cleaned up and fitted to where it goes, and spoken commands edit text by a verb and a target: "select last two words", "replace Monday with Tuesday in this paragraph", "move the item with eggs under the heading with shopping".
+Say the wake word, "Zelda", and a command, or "Zelda, continue" to dictate, without touching a key. Or tap a key to talk and tap it again to stop, or use push-to-talk and hold the space bar down while you talk. Dictation is cleaned up and fitted to where it goes, and spoken commands edit text by a verb and a target: "select last two words", "replace Monday with Tuesday in this paragraph", "move the item with eggs under the heading with shopping".
 
 Earwig is made for writing structured text: notes, plans, drafts and documents, in Org and Markdown above all, where you dictate headings, lists and paragraphs, and edit by word, sentence, paragraph, item and section. It isn't made for writing code. Its targets are words and sentences, not expressions or identifiers, and while you can dictate into a code buffer, nothing there knows the code's syntax.
 
-Earwig runs on macOS. Other platforms are [on the roadmap](docs/roadmap/README.md).
+Earwig runs on macOS and Linux.
 
 This README covers installing, setting up and using Earwig. The [manual](docs/manual.md) has the full reference.
 
@@ -21,51 +21,60 @@ This README covers installing, setting up and using Earwig. The [manual](docs/ma
 
 https://github.com/user-attachments/assets/c98e9aa4-047d-4ef0-beb1-6defd6b9202d
 
-## What's new in 0.3.0
+## What's new in 0.4.0
 
-Voice commands are now a [phony.el](https://github.com/ErikPrantare/phony.el) grammar. Targets compose ("the first word of the second sentence in the paragraph with moonbase"), commands follow one another without "and then", a voice command runs when you pause, and there are new ones to move, copy, swap and wrap text.
+Earwig is hands-free now: say "Zelda" and a command, or "Zelda, continue" to dictate, without touching a key, and give a command in the middle of dictation without pausing first. [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program, listens for the wake word and records: the microphone stays open, so no word is cut at the start, and its voice activity detector tells your voice from music or a fan. And Earwig runs on Linux now.
 
-If you wrote commands of your own: `earwig-extra-commands` and its regexps are no longer used. Rewrite them with `phony-defun`, as in [Commands of your own](#commands-of-your-own). Earwig now needs phony.el 4.0.0. The [changelog](CHANGELOG.md) has the rest.
+Also new: "continue" and "stop dictation" by voice, commands while dictating that run as soon as they're complete, "fix command" to teach Earwig a misheard command, choosing from a list by voice, dictation that stops by itself after a long silence, and a log of what Earwig hears and does (`earwig-log`).
+
+If you're upgrading:
+
+- The wake word is "Zelda" instead of "okay", also for commands while dictating. With the keys only, `(setopt earwig-wake-words '("okay" "ok"))` keeps "okay"; hands-free mode needs the word of Pincer's model.
+- Set up Pincer ([Setup](#setup), step 2) for hands-free mode, and turn it on with `(earwig-listen-mode 1)`. Without Pincer, Earwig records with sox, as before; ffmpeg no longer records.
+- The pause settings are renamed, `earwig-log` replaces the two log options, and "add to TARGET" now dictates. The [changelog](CHANGELOG.md) has the details.
 
 ## Features
 
 - **Dictation** into any buffer, cleaned up as it goes in: filler words like "uhm" dropped, spoken punctuation turned into symbols, capitals and spacing fitted to where the text goes.
 - **Structure as you talk:** in Org and Markdown, "new heading" and "new item" start a heading or list item mid-dictation.
 - **Streaming:** words appear while you talk and settle at each pause.
-- **Tap or hold:** tap a key to start and stop, or hold the space bar to talk. This needs only sox.
-- **Hands-free mode** (experimental): say a wake word and a command, or "continue" to dictate, without touching a key. It needs [Pincer](https://github.com/thndrbrrr/earwig-pincer); without it, the keys do everything else.
+- **Hands-free:** say "Zelda" and a command, or "Zelda, continue" to dictate, without touching a key. [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program, listens for the wake word on your computer.
+- **Tap or hold:** tap a key to start and stop, or hold the space bar to talk.
+- **No word cut, and no noise taken for speech:** Pincer records too. It keeps the microphone open, so a recording starts the moment you say the wake word or press a key, and its voice activity detector tells your voice from music or a fan. sox records when Pincer isn't installed.
 - **Voice commands** to select, delete, move, copy, swap, wrap, format and replace text by a verb and a target, to add headings and list items, and to get around Emacs.
 - **Easy targeting and navigating:** "the first word of every item in the section with risks", "the second through fourth items", "the paragraph with budget".
 - **Commands one after another**, with or without "and then": "select last sentence format bold".
-- **Commands while dictating:** pause, say "okay" and one or more commands, and carry on dictating.
+- **Commands while dictating:** say "Zelda" and one or more commands, and carry on dictating.
 - **Corrections** that Earwig learns, so a word misheard once is right from then on.
 - **Commands of your own**, as [phony.el](https://github.com/ErikPrantare/phony.el) grammar rules.
 - **Local transcription** by [Orukeet](https://github.com/Oruk-AI/orukeet).
 
 ## Requirements
 
-- macOS
+- macOS or Linux
 - Emacs 29.1 or newer
 - [phony.el](https://github.com/ErikPrantare/phony.el) 4.0.0, from MELPA (installed with Earwig when MELPA is in `package-archives`). Earwig currently uses some of its internals, so a later version may need a later Earwig
-- curl
-- A recorder: sox; or [Pincer](https://github.com/thndrbrrr/earwig-pincer) (experimental), which hands-free mode needs, and which records in place of sox once set up
-- [Orukeet](https://github.com/Oruk-AI/orukeet) with its speech server (requires Python 3.12)
+- curl, git, and [uv](https://docs.astral.sh/uv/) to install Pincer and Orukeet
+- A recorder: [Pincer](https://github.com/thndrbrrr/earwig-pincer) (recommended; on Linux it needs PortAudio), which hands-free mode needs too; or sox, on Linux with its pulseaudio or alsa driver
+- [Orukeet](https://github.com/Oruk-AI/orukeet) with its speech server (Python 3.12, which uv brings if the system has another)
 
 ## Installation
 
-Install Earwig from its repository, with `use-package` (Emacs 30) or `M-x package-vc-install`. Earwig also needs to know where the speech server is and how to start it: the settings below assume the server is installed in `~/.local/share/orukeet` and listens on port 18178, as set up in step 2 of [Setup](#setup).
+Install Earwig from its repository, with `use-package` (Emacs 30) or `M-x package-vc-install`. Earwig also needs to know where Pincer and the speech server are: the settings below assume Pincer is installed in `~/.local/share/earwig-pincer`, and the server in `~/.local/share/orukeet`, listening on port 18178, as set up in steps 2 and 3 of [Setup](#setup).
 
 ```elisp
 (use-package earwig
   :vc (:url "https://github.com/thndrbrrr/earwig" :rev :newest)
   :custom
+  (earwig-pincer-command '("~/.local/share/earwig-pincer/.venv/bin/earwig-pincer"))
   (earwig-speech-server-directory "~/.local/share/orukeet")
   (earwig-speech-server-command '(".venv/bin/python" "local_server.py"
                                   "--installation" "installation.json"
                                   "--port" "18178"))
   (earwig-speech-server-base-url "http://127.0.0.1:18178")
   :config
-  (earwig-mode 1))
+  ;; Hands-free mode, which turns earwig-mode on; (earwig-mode 1) for the keys only
+  (earwig-listen-mode 1))
 ```
 
 `:rev :newest` installs the latest commit; without it, `use-package` installs the last release, the commit that last changed the version number. `M-x package-vc-install` installs the latest commit too; set the options with `setopt` as below.
@@ -75,29 +84,54 @@ Alternatively, clone the repository, add its directory to your `load-path`, and 
 ```elisp
 (add-to-list 'load-path "/path/to/earwig")
 (require 'earwig)
-(setopt earwig-speech-server-directory "~/.local/share/orukeet"
+(setopt earwig-pincer-command '("~/.local/share/earwig-pincer/.venv/bin/earwig-pincer")
+        earwig-speech-server-directory "~/.local/share/orukeet"
         earwig-speech-server-command '(".venv/bin/python" "local_server.py"
                                        "--installation" "installation.json"
                                        "--port" "18178")
         earwig-speech-server-base-url "http://127.0.0.1:18178")
-(earwig-mode 1)
+;; Hands-free mode, which turns earwig-mode on; (earwig-mode 1) for the keys only
+(earwig-listen-mode 1)
 ```
 
 ## Setup
 
-1. **Recorder.** Install sox, unless you set up [Pincer](docs/manual.md#recording-through-pincer-experimental) to record instead:
+1. **Tools.** Install uv, and what the recorders need:
 
    ```sh
-   brew install sox
+   # macOS
+   brew install uv
+   brew install sox                                        # only to record with sox
+
+   # Debian, Ubuntu
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   sudo apt install curl git libportaudio2                 # libportaudio2 for Pincer
+   sudo apt install sox libsox-fmt-pulse libsox-fmt-alsa   # only to record with sox
+
+   # Fedora
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   sudo dnf install curl git portaudio                     # portaudio for Pincer
+   sudo dnf install sox                                    # only to record with sox
    ```
 
-2. **Speech server.** Install Orukeet and its example server, `local_server.py`, in a directory of their own, the one the configuration under [Installation](#installation) names (see Orukeet's [local server guide](https://github.com/Oruk-AI/orukeet/blob/main/examples/local-server.md)):
+2. **Pincer.** Install [Pincer](https://github.com/thndrbrrr/earwig-pincer), the helper that records and listens for the wake word, in the directory the configuration under [Installation](#installation) names, and download its models:
+
+   ```sh
+   git clone https://github.com/thndrbrrr/earwig-pincer ~/.local/share/earwig-pincer
+   cd ~/.local/share/earwig-pincer
+   uv sync
+   uv run earwig-pincer --download-models zelda   # the wake word's model, and the voice activity detector's
+   ```
+
+   `earwig-recorder` is `auto`: Earwig records with Pincer when it finds the program of `earwig-pincer-command`, and with sox otherwise, so to record with sox, skip this step. Pincer runs while `earwig-mode` is on, so the microphone stays open (the orange dot on macOS); `M-x earwig-pincer-stop` closes it, and Earwig records with sox until `M-x earwig-pincer-start`. Without Pincer there's no hands-free mode: use the keys, and `(earwig-mode 1)` in place of `(earwig-listen-mode 1)` in the configuration. To always record with sox and keep Pincer for hands-free mode, `(setopt earwig-recorder 'sox)`. See [Recording through Pincer](docs/manual.md#recording-through-pincer).
+
+3. **Speech server.** Install Orukeet and its example server, `local_server.py`, in a directory of their own, the one the configuration under [Installation](#installation) names (see Orukeet's [local server guide](https://github.com/Oruk-AI/orukeet/blob/main/examples/local-server.md)):
 
    ```sh
    mkdir -p ~/.local/share/orukeet && cd ~/.local/share/orukeet
 
-   # Orukeet itself
-   python3.12 -m venv .venv
+   # Orukeet itself, on Python 3.12
+   uv venv --python 3.12 --seed .venv
    .venv/bin/pip install https://github.com/Oruk-AI/orukeet/releases/download/v0.1.1/orukeet-0.1.1-py3-none-any.whl
    .venv/bin/orukeet install --device cpu --cache ./orukeet-cache --output installation.json
 
@@ -109,27 +143,48 @@ Alternatively, clone the repository, add its directory to your `load-path`, and 
 
    The runtime and model take about 700 MB. With the configuration from [Installation](#installation), Earwig starts the server for you, in the background, as `earwig-mode` is turned on; with `earwig-speech-server-autostart` nil, dictating while no server answers offers to start it instead. Or use `M-x earwig-speech-server-start` (`-stop`, `-toggle`, `-log`). The server's default port, 8000, is a common one, so the configuration starts it on port 18178 instead. To run it yourself, or to use another server, see [The speech server](docs/manual.md#the-speech-server) in the manual.
 
-3. **Keyboard and microphone.** For push-to-talk, holding a key must repeat it rather than show the accent menu (restart Emacs afterwards):
+4. **Keyboard and microphone.** Push-to-talk tells a held key from a tap by the key repeating; a fast key repeat makes it notice a hold and its release sooner (see [Microphone and keyboard timing](docs/manual.md#microphone-and-keyboard-timing)).
 
-   ```sh
-   defaults write org.gnu.Emacs ApplePressAndHoldEnabled -bool false
-   ```
+   On **macOS**:
+   - Holding a key must repeat it rather than show the accent menu (restart Emacs afterwards):
 
-   A fast key repeat (System Settings › Keyboard) makes push-to-talk notice a hold and its release sooner; see [Microphone and keyboard timing](docs/manual.md#microphone-and-keyboard-timing). macOS asks for microphone access the first time Emacs records; if it was denied, allow Emacs under System Settings › Privacy & Security › Microphone.
+     ```sh
+     defaults write org.gnu.Emacs ApplePressAndHoldEnabled -bool false
+     ```
 
-4. **Check.** Run `M-x earwig-check-setup` until everything is ✓. It records half a second from the microphone, sends it to the server, and checks the keyboard settings. Orukeet takes up to about 20 seconds to load after it starts.
+   - Key repeat is in System Settings › Keyboard.
+   - macOS asks for microphone access the first time Emacs records; if it was denied, allow Emacs under System Settings › Privacy & Security › Microphone.
+
+   On **Linux**:
+   - Key repeat is in the desktop's keyboard settings. On GNOME, or under X11:
+
+     ```sh
+     gsettings set org.gnome.desktop.peripherals.keyboard delay 250
+     gsettings set org.gnome.desktop.peripherals.keyboard repeat-interval 30
+     xset r rate 250 33                           # X11: 250 ms, then 33 a second
+     ```
+
+   - Earwig records from the sound server's default input, PulseAudio's or PipeWire's. If it records only silence, check the input isn't muted or turned down, e.g. with pavucontrol. An Emacs from Flatpak or Snap may not be able to run Pincer or sox.
+
+5. **Check.** Run `M-x earwig-check-setup` until everything is ✓. It records half a second from the microphone, sends it to the server, and checks the keyboard settings. Orukeet takes up to about 20 seconds to load after it starts.
 
 ## Usage
 
+### Hands-free
+
+With hands-free mode on (`earwig-listen-mode`), as the configuration above has it, say "Zelda" and a command, and it runs when you pause: "Zelda, go to top". "Zelda, continue" starts dictation where you are, and "Zelda, stop dictation" ends it. While you dictate, "Zelda" and a command, at any moment, gives the command, and you carry on dictating. The microphone stays open while Earwig is on; `M-x earwig-pincer-stop` closes it until `M-x earwig-pincer-start`. See [Hands-free mode](docs/manual.md#hands-free-mode) in the manual.
+
 ### Keys
 
-| Key                         | Tap                                                                | Hold                     |
-|-----------------------------|--------------------------------------------------------------------|--------------------------|
-| Cmd-d, keypad 0             | start dictation; tap again to stop                                 |                          |
-| Cmd-f, keypad Enter         | start a voice command; it runs at a pause, or tap again           |                          |
-| Cmd-e, keypad `.`           | correct the word before point (or the region) and remember the fix |                          |
-| Space, with push-to-talk on | types a space                                                      | dictate until you let go |
-| C-g, while recording        | cancel a command, or dictation that doesn't stream                 |                          |
+| macOS                       | Linux             | Tap                                                                | Hold                     |
+|-----------------------------|-------------------|--------------------------------------------------------------------|--------------------------|
+| Cmd-d, keypad 0             | F7, keypad 0      | start dictation; tap again to stop                                 |                          |
+| Cmd-f, keypad Enter         | F8, keypad Enter  | start a voice command; it runs at a pause, or tap again           |                          |
+| Cmd-e, keypad `.`           | F9, keypad `.`    | correct the word before point (or the region) and remember the fix |                          |
+| Space, with push-to-talk on | the same          | types a space                                                      | dictate until you let go |
+| C-g, while recording        | the same          | cancel a command, or dictation that doesn't stream                 |                          |
+
+On Linux the desktop keeps the Super key, Emacs's name for Cmd, for itself, so the function keys take its place; where Cmd-d, Cmd-f and Cmd-e come up below, read F7, F8 and F9. Without the keys, `M-x earwig-dictate` and `M-x earwig-command` start and stop recording too.
 
 Push-to-talk is off until you turn it on with `(setopt earwig-push-to-talk t)`. To use other keys, see [Configuration](#configuration).
 
@@ -137,15 +192,15 @@ Push-to-talk is off until you turn it on with `(setopt earwig-push-to-talk t)`. 
 
 | Mode                    | How                                                                   | For                                         |
 |-------------------------|-----------------------------------------------------------------------|---------------------------------------------|
+| Hands-free (needs Pincer) | Say "Zelda" and a command: "Zelda, continue this sentence"          | Working without the keyboard                |
+| Command while dictating | Say "Zelda" and the command, pause, carry on (with the keys only, pause before "Zelda" too) | Editing without leaving dictation |
 | Dictation               | Tap Cmd-d, talk, tap Cmd-d again                                      | Writing                                     |
 | Push-to-talk            | Hold the space bar while you talk                                     | Short bursts of writing                     |
 | Voice command           | Tap Cmd-f, say the command, pause (or tap Cmd-f again)                | Editing, moving around, running commands    |
-| Command while dictating | Pause, say "okay" and the command, pause, carry on                    | Editing without leaving dictation           |
-| Hands-free (needs Pincer) | Say the wake word and a command: "hey Jarvis, continue this sentence" | Working without the keyboard              |
 | Correction              | Put point after a misheard word and press Cmd-e                       | Fixing a mishearing for good                |
 
-- **Text appears as you talk**, grey until a pause, then final. A command said after "okay" shows in blue and runs at the pause after it, once it's complete.
-- **Dictation follows point:** click somewhere else, or say "okay, go before moonbase", and what you say next goes there.
+- **Text appears as you talk**, grey until a pause, then final. A command said after "Zelda" shows in blue and runs at the pause after it, once it's complete.
+- **Dictation follows point:** click somewhere else, or say "Zelda, go before moonbase", and what you say next goes there.
 - **A voice command runs when you pause.** Recording stops after 1.5 seconds of silence once what you said is a complete command (`earwig-command-pause`), or after 3 seconds if it isn't one yet (`earwig-unfinished-command-pause`). Tap Cmd-f again to run it sooner. To stop commands only with the key, set `(setopt earwig-command-key-stops-at-pause nil)`.
 - **Several commands in a row:** "select last sentence format bold", or with "and then" between them. End with "never mind" or "cancel" and nothing runs.
 - **Undo:** each command, and each stretch of dictation, is one undo step. "scratch that" or "undo" takes back the last dictation; "undo" again goes further back, rather than redoing.
@@ -181,9 +236,9 @@ The venue opens at nine. Doors close at noon. Everyone leaves by five.
 | duplicate the item with catering and then replace catering with parking in that | "Parking is late" under "Catering is late"                    |
 | swap the section with timeline with the section with risks           | the two sections trade places, with everything under them                |
 
-You never had to go to the risks to work on them. And you don't have to stop dictating for any of it. Pause, say "okay" and the commands, pause, and carry on:
+You never had to go to the risks to work on them. And you don't have to stop dictating for any of it. Say "Zelda" and the commands, pause, and carry on:
 
-> …so that's where we stand. *(pause)* Okay, move the second through fourth items of the section with risks under the heading with open questions and then format bold the first word of every item in that. *(pause)* Next, the budget…
+> …so that's where we stand. Zelda, move the second through fourth items of the section with risks under the heading with open questions and then format bold the first word of every item in that. *(pause)* Next, the budget…
 
 ```org
 ** Risks
@@ -232,7 +287,7 @@ Dictation drops "um" and "uh", applies your corrections, and fits the text to wh
 
 Say "literal" before one of these to keep it as words: "a literal period of time". The manual lists [all spoken punctuation](docs/manual.md#spoken-punctuation), quotes and dialogue included.
 
-**Structure.** In Org and Markdown, "new heading", "new subheading", "new item", "new sub item" and "new checkbox" at the start of a sentence start one, without "okay", so you can dictate a whole outline in one go. "That's all for now. New heading. Next steps. First we plan it. New item, buy milk. New item, call mum." gives
+**Structure.** In Org and Markdown, "new heading", "new subheading", "new item", "new sub item" and "new checkbox" at the start of a sentence start one, without the wake word, so you can dictate a whole outline in one go. "That's all for now. New heading. Next steps. First we plan it. New item, buy milk. New item, call mum." gives
 
 ```org
 That's all for now.
@@ -242,18 +297,18 @@ First we plan it.
 - Call mum
 ```
 
-**Fixing as you go.** Pause, say "okay" and a command, and carry on:
+**Fixing as you go.** Say "Zelda" and a command, and carry on:
 
 | Say                                       | For                                                               |
 |-------------------------------------------|-------------------------------------------------------------------|
-| okay, scratch that                        | taking back what you just dictated                                |
-| okay, delete last three words             | a false start                                                     |
-| okay, join last sentence                  | a sentence a pause split in two                                   |
-| okay, rewrite last sentence … okay, go back | saying a sentence again: it goes, you dictate its replacement, and "go back" returns to where you were |
-| okay, go into the heading with budget … okay, go back | adding to another section, and coming back              |
-| okay, stop dictation                      | ending dictation without a key; in [hands-free mode](docs/manual.md#hands-free-mode-experimental), the wake word and "continue" start it again |
-| okay, continue last sentence             | adding to the sentence before, before its period; "continue" anywhere starts dictation too |
-| okay, new item under the item with eggs   | a sub-item somewhere else, dictated next                          |
+| Zelda, scratch that                       | taking back what you just dictated                                |
+| Zelda, delete last three words            | a false start                                                     |
+| Zelda, join last sentence                 | a sentence a pause split in two                                   |
+| Zelda, rewrite last sentence … Zelda, go back | saying a sentence again: it goes, you dictate its replacement, and "go back" returns to where you were |
+| Zelda, go into the heading with budget … Zelda, go back | adding to another section, and coming back            |
+| Zelda, stop dictation                     | ending dictation without a key; in [hands-free mode](docs/manual.md#hands-free-mode), "Zelda, continue" starts it again |
+| Zelda, continue last sentence             | adding to the sentence before, before its period; "continue" anywhere starts dictation too |
+| Zelda, new item under the item with eggs  | a sub-item somewhere else, dictated next                          |
 
 A word that's misheard again and again: put the cursor after it, press Cmd-e and type the right one. Earwig remembers it from then on (see [corrections](docs/manual.md#corrections)). A command that's misheard ("No voice command for …"): say "fix command", choose what you meant ("choose 1"), and Earwig learns it, your own commands too (see [fixing a misheard command](docs/manual.md#fixing-a-misheard-command)).
 
@@ -267,15 +322,18 @@ All options are in `M-x customize-group RET earwig RET`. These are the ones most
 | `earwig-speech-server-autostart` | t | Start the speech server as `earwig-mode` is turned on; nil to be asked when recording instead |
 | `earwig-speech-server-base-url`                                | `"http://127.0.0.1:18178"`  | Where the speech server listens                                      |
 | `earwig-input-device`                                          | `"default"`                 | The microphone, as named in the system's sound settings              |
-| `earwig-pincer-command`                                        | nil                         | How to start [Pincer](docs/manual.md#hands-free-mode-experimental), for hands-free mode (`earwig-listen-mode`); once set, it records in place of sox |
-| `earwig-recorder`                                              | `auto`                      | `pincer` (experimental, see the manual), `sox`, or `auto`: Pincer once `earwig-pincer-command` is set, sox otherwise |
-| `earwig-toggle-keys`                                           | Cmd-d, keypad 0; Cmd-f, keypad Enter | Keys tapped to start and stop dictation or a command        |
+| `earwig-pincer-command`                                        | `("earwig-pincer")`         | How to start [Pincer](docs/manual.md#recording-through-pincer), which records, and listens in hands-free mode (`earwig-listen-mode`) |
+| `earwig-recorder`                                              | `auto`                      | `pincer`, `sox`, or `auto`: Pincer when it's installed, sox otherwise |
+| `earwig-toggle-keys`                                           | Cmd-d, keypad 0; Cmd-f, keypad Enter (F7, F8 on Linux) | Keys tapped to start and stop dictation or a command        |
 | `earwig-push-to-talk`                                          | nil                         | Turns push-to-talk on                                                |
 | `earwig-push-to-talk-keys`                                     | Space                       | Keys held down to talk                                               |
-| `earwig-correct-keys`                                          | Cmd-e, keypad `.`           | Keys that correct a misheard word                                    |
+| `earwig-correct-keys`                                          | Cmd-e, keypad `.` (F9 on Linux) | Keys that correct a misheard word                                |
 | `earwig-streaming`                                             | t                           | Show text while you talk                                             |
 | `earwig-dictation-pause`                                       | 1.5                         | Seconds of silence that end a stretch of dictation                   |
-| `earwig-wake-word-commands`                                    | t                           | Give commands while dictating by saying "okay" first                 |
+| `earwig-listen-mode`                                           | off                         | Hands-free mode: commands after the wake word, without a key; needs Pincer |
+| `earwig-wake-words`                                            | `("zelda")`                 | The wake words, as transcribed: those of Pincer's model              |
+| `earwig-pincer-model`, `earwig-pincer-threshold`               | `"zelda"`, nil              | Pincer's wake-word model, and the score at which it hears it (nil: the model's own) |
+| `earwig-wake-word-commands`                                    | t                           | Give commands while dictating by saying the wake word first                 |
 | `earwig-command-pause`                                         | 1.5                         | Seconds of silence after a complete voice command before it runs     |
 | `earwig-unfinished-command-pause`                              | 3                           | Seconds of silence that end a command that isn't complete yet        |
 | `earwig-command-key-stops-at-pause`                            | t                           | A command started with a key stops at the pause after it; nil to stop it with its key |
@@ -322,8 +380,9 @@ Run `M-x earwig-check-setup` first. Beyond what it finds:
 | Symptom                                 | What to do                                                                                              |
 |-----------------------------------------|---------------------------------------------------------------------------------------------------------|
 | Recording shows, but no text ever comes | Start the server, `M-x earwig-speech-server-start`; `M-x earwig-speech-server-log` shows its output     |
-| The first words are cut off             | sox takes a moment to open the microphone: wait a beat after the key, or record with Pincer (manual)    |
-| Holding the space bar only types spaces | Turn on `earwig-push-to-talk`, and turn off press and hold (Setup, step 3)                              |
+| The first words are cut off             | sox takes a moment to open the microphone: wait a beat after the key, or record with Pincer (Setup, step 2) |
+| "Pincer stopped, so Earwig records with sox …" | Pincer exited or couldn't start: the message ends with why, and `M-x earwig-pincer-log` has the rest. `M-x earwig-pincer-start` tries again |
+| Holding the space bar only types spaces | Turn on `earwig-push-to-talk`; on macOS, turn off press and hold (Setup, step 4)                        |
 | The same word keeps coming out wrong    | Fix it once with Cmd-e; Earwig remembers it                                                             |
 | A voice command does nothing            | It runs once you stop it: pause, or tap Cmd-f again. With `earwig-command-key-stops-at-pause` nil, only the key stops it |
 | A command runs before you've finished   | Say it without pausing, or raise `earwig-command-pause`; commands that take any words, like "select WORDS", are complete after the first word |
