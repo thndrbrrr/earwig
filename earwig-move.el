@@ -379,11 +379,18 @@ Sections swap levels too."
 (defun earwig-cmd-rewrite (target)
   "Delete TARGET, an `earwig-target', leaving point there to dictate in its place.
 Of whole lines, a list item's bullet or a heading's stars stay, and the
-dictation fills a heading or item as for a new one."
+dictation fills a heading or item as for a new one.  From the middle of
+a sentence to its end, the punctuation that ends it stays, for the
+dictation to go before, as for \"continue this sentence\"."
   (barf-if-buffer-read-only)
   (pcase-let ((`(,beg ,end ,line-p ,_ ,unit) (earwig--target target)))
-    (when line-p
-      (setq beg (save-excursion (goto-char beg) (earwig--line-prefix-end))))
+    (if line-p
+        (setq beg (save-excursion (goto-char beg) (earwig--line-prefix-end)))
+      (unless (or (member unit '("heading" "section" "item"))
+                  (earwig--sentence-start-p beg))
+        (let ((text-end (earwig--sentence-text-end beg end)))
+          (when (save-excursion (goto-char text-end) (looking-at-p "[.?!…]"))
+            (setq end text-end)))))
     (undo-boundary)
     (earwig--done-with-region)
     (delete-region beg end)
@@ -966,12 +973,12 @@ What's said up to the command goes in, as when a dictation key stops it."
 
 (earwig-defcommand earwig-say-move ("move" (what earwig-target) (to earwig-destination))
   "Move WHAT to TO."
-  :help "move TARGET before | after | under TARGET, or to the start | end of TARGET"
+  :help "move TARGET before | after | under TARGET, or to [the] start | end of TARGET"
   (earwig-cmd-move what to))
 
 (earwig-defcommand earwig-say-copy-to ("copy" (what earwig-target) (to earwig-destination))
   "Copy WHAT to TO."
-  :help "copy TARGET before | after | under TARGET, or to the start | end of TARGET"
+  :help "copy TARGET before | after | under TARGET, or to [the] start | end of TARGET"
   (earwig-cmd-copy-to what to))
 
 (earwig-defcommand earwig-say-swap ("swap" (a earwig--one-target) "with" (b earwig--one-target))
@@ -1083,9 +1090,9 @@ What's said up to the command goes in, as when a dictation key stops it."
   :go t
   (earwig-cmd-continue-left-off))
 
-(earwig-defcommand earwig-say-continue-at ("continue at the" (where (| "top" "bottom" "end")))
+(earwig-defcommand earwig-say-continue-at ("continue at" (? "the") (where (| "top" "bottom" "end")))
   "Dictate at the top or the end (WHERE) of the buffer."
-  :help "continue at the top | bottom | end"
+  :help "continue at [the] top | bottom | end"
   :go t
   (earwig-cmd-continue-at (if (equal where "top") 'top 'bottom)))
 

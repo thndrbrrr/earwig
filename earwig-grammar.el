@@ -203,9 +203,10 @@ says no number is ruled out."
 ;;;; Targets
 
 ;; What an editing verb acts on.  `earwig-part' names a part of the
-;; buffer, `earwig-target' is those, words to find in it, and targets
-;; made of others: "the end of TARGET", "every WORDS", "A and B", "A
-;; through B".  Their values are `earwig-target' objects, which
+;; buffer, `earwig-target' is those, words to find in it, the cursor
+;; ("here"), and targets made of others: "the end of TARGET", "every
+;; WORDS", "A and B", "A through B", "back to TARGET", "the rest of
+;; PART".  Their values are `earwig-target' objects, which
 ;; `earwig-target-ranges' and `earwig-part-range' (earwig-edit.el) turn
 ;; into positions.
 ;;
@@ -241,6 +242,7 @@ A and B are words, and PART, SCOPE, TARGET, FIRST and LAST other
     (subheadings PART)
   words in it: (words WORDS), (through A B), (in TARGET PART), (every
     WORDS PART), (near DIRECTION WORDS)
+  the cursor: (here), the word it's in, or the empty place it is
   made of others: (edge EDGE TARGET), (span FIRST LAST), (and FORCED
     TARGET...)
 For `units', QUANTITY picks among the UNITs FILTER lets through, in
@@ -472,6 +474,11 @@ target, like \"this\" or \"next\": \"wrap the word this in quotes\"."
   (earwig--target-make (list 'near (if (member direction '("next" "following")) 'next 'previous)
                              words)))
 
+(phony-defun earwig-target-here ((| "here" "the cursor" "cursor"))
+  "Where the cursor is: the word it's in, or the place between words."
+  :contributes-to earwig-target
+  (earwig--target-make '(here)))
+
 (phony-defun earwig-target-in ((what (| earwig-target-words earwig-target-literal
                                         earwig-target-through earwig-target-from
                                         earwig-target-near))
@@ -482,7 +489,8 @@ target, like \"this\" or \"next\": \"wrap the word this in quotes\"."
 
 (phony-defun earwig--simple-target ((target (| earwig-target-part earwig-target-words
                                                earwig-target-literal earwig-target-through earwig-target-from
-                                               earwig-target-near earwig-target-in)))
+                                               earwig-target-near earwig-target-in
+                                               earwig-target-here)))
   "A target that isn't made of other targets."
   :interactive nil
   target)
@@ -522,9 +530,34 @@ through the end of this paragraph\"."
   :contributes-to earwig-target
   (earwig--span-target first last))
 
+(defun earwig--from-here (target &optional direction)
+  "Return the target from the cursor to TARGET, an `earwig-target'.
+Words TARGET names are the nearest ones before the cursor, or after it,
+as DIRECTION is `previous' or `next'."
+  (let ((spec (earwig-target-spec target)))
+    (earwig--target-make
+     (list 'span (earwig--target-make '(here))
+           (if (and direction (eq (car spec) 'words))
+               (earwig--target-make (list 'near direction (cadr spec)))
+             target)))))
+
+(phony-defun earwig-target-from-here ((direction (| "back to" "until" "up to"))
+                                      (target (| earwig--simple-target earwig-target-edge)))
+  "From the cursor back to TARGET, or on until it: \"rewrite back to however\".
+Words are the nearest before the cursor for \"back to\", after it
+otherwise; they're part of it."
+  :contributes-to earwig-target
+  (earwig--from-here target (if (equal direction "back to") 'previous 'next)))
+
+(phony-defun earwig-target-rest ((? "the") "rest of" (part earwig-part))
+  "From the cursor to the end of PART: \"the rest of this sentence\"."
+  :contributes-to earwig-target
+  (earwig--from-here (earwig--target-make (list 'edge 'end part))))
+
 (phony-defun earwig--one-target ((target (| earwig--simple-target earwig-target-edge
                                             earwig-target-every earwig-target-span
-                                            earwig-target-span-from)))
+                                            earwig-target-span-from earwig-target-from-here
+                                            earwig-target-rest)))
   "A target that isn't several joined by \"and\"."
   :interactive nil
   target)
@@ -569,7 +602,7 @@ Not the start or end of a target, which \"to the start of\" says."
   :contributes-to earwig-destination
   (list 'under target))
 
-(phony-defun earwig-destination-edge ("to the" (edge (| "start" "beginning" "end")) "of"
+(phony-defun earwig-destination-edge ("to" (? "the") (edge (| "start" "beginning" "end")) "of"
                                       (target earwig--one-target))
   "At the start or end of TARGET."
   :contributes-to earwig-destination

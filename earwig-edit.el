@@ -450,6 +450,7 @@ That's the last dictation, or text a command put in after it."
       ('(region) "the region")
       ('(that) "that")
       ('(buffer) "the buffer")
+      ('(here) "here")
       (`(units ,quantity ,unit ,filter ,scope)
        (concat (pcase quantity
                  ('(this) (concat "this " unit))
@@ -1500,6 +1501,20 @@ none, signal a `user-error', or with NOERROR return nil."
                      (ignore-errors (earwig--unit-at unit (car match))))))))
     (or range (unless noerror (user-error "No %s with \"%s\"" unit words)))))
 
+(defvar earwig--here nil
+  "Where the cursor is, while a target is looked for from somewhere else.
+Nil when that's point.")
+
+(defun earwig--here-range ()
+  "Return the range of \"here\", the cursor: the word it's inside, or where it is.
+Inside a word, all of it, so a span from here takes the whole word.  In
+evil's normal state that's where the cursor is too, before the character
+under it, as for vi's d$ and d0."
+  (let ((pos (or earwig--here (point))))
+    (if (and (not (earwig--word-edge-p pos t)) (not (earwig--word-edge-p pos nil)))
+        (earwig--unit-at "word" pos)
+      (list pos pos nil nil "edge"))))
+
 (defconst earwig--part-kinds
   '(region that units buffer parent body under subheadings span)
   "The kinds of `earwig-target' spec that name a part of the buffer.")
@@ -1568,9 +1583,17 @@ or if it's a part of the buffer with nothing in it, unless EMPTY-OK."
                                                    (= (car (car ranges)) (cadr (car ranges))))
                                               "body"
                                             "edge")))))
+           ('(here) (list (earwig--here-range)))
            (`(span ,first ,last)
-            (let ((a (earwig--target first))
-                  (b (earwig--target last)))
+            ;; LAST is looked for from FIRST: "from other through the end
+            ;; of that sentence" is the sentence with "other"
+            (let* ((a (earwig--target first))
+                   (b (if (equal (earwig-target-spec first) '(here))
+                          (earwig--target last)
+                        (let ((earwig--here (or earwig--here (point))))
+                          (save-excursion
+                            (goto-char (car a))
+                            (earwig--target last))))))
               (list (list (min (car a) (car b)) (max (cadr a) (cadr b))
                           (and (nth 2 a) (nth 2 b)) nil nil))))
            (`(and ,forced . ,targets) (earwig--resolve-and forced targets))
@@ -2482,6 +2505,10 @@ line put in, after its indentation, as with evil's paste."
     ("WORDS in PART"                   "every place WORDS are in PART")
     (""                                "(\"meow in the last two sentences\")")
     ("the start | end of TARGET"       "the place before or after it")
+    ("here | the cursor"               "the word the cursor is in, or where it is")
+    ("back to TARGET"                  "from the cursor back to TARGET, with it")
+    ("until | up to TARGET"            "from the cursor on to TARGET, with it")
+    ("the rest of PART"                "from the cursor to the end of PART")
     ("A and B, both A and B, each of A B and C" "")
     ("this heading | section"          "its title; it with all under it")
     ("the body of PART"                "a heading's own text")

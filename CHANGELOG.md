@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changes to check
+
+- **The end of a span is looked for from its start:** in "rewrite from other through the end of that sentence", "that sentence" is the one with "other" in it, not the one at the cursor. "from budget through the end of this paragraph" ends at the end of budget's paragraph.
+
+### New
+
+- **Targets from the cursor:** "here" (or "the cursor") is the word the cursor is in, or where it is, for spans as "delete from here to however". "back to TARGET" goes from the cursor back to TARGET, "until / up to TARGET" on to it, both with it: "rewrite back to middle", "delete until the end of the paragraph". "the rest of PART" goes to its end: "rewrite the rest of the sentence", "delete rest of line".
+- **"rewrite" keeps the period** of a sentence it rewrites from the middle to its end, so what you dictate goes before it, as for "continue this sentence". "delete" takes it.
+
+### Fixed
+
+- **"move TARGET to end of paragraph"**, without "the", no longer looks for the words "end of paragraph"; nor "to start of" or "to beginning of". "continue at end" works too.
+
 ## 0.4.0
 
 Earwig is hands-free: with [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program that listens for the wake word and records, "Zelda" and a command does what a key did. And it runs on Linux.

@@ -304,13 +304,17 @@ Every verb works on every target: "select last two words", "delete that", "capit
 | PART in / of PART                                       | "the first word of the second sentence in the paragraph with moonbase"     | a part counted inside another, to any depth                                                              |
 | the [whole] buffer or file, everything, all             | "copy everything"                                                          | the whole buffer                                                                                         |
 | A through B, A until B, from A to / until / through B   | "cut because through Friday", "copy from however until shown"              | from the nearest A that has a B after it to the end of the first such B                                  |
-| TARGET through TARGET, from TARGET to TARGET            | "select the second sentence through the end of this paragraph"             | from the start of the first to the end of the second, whichever comes first in the buffer               |
+| TARGET through TARGET, from TARGET to TARGET            | "select the second sentence through the end of this paragraph", "rewrite from other through the end of that sentence" | from the start of the first to the end of the second, whichever comes first in the buffer; the second is looked for from the first, so "that sentence" is the one with "other" in it |
 | any other words                                         | "capitalize emacs lisp"                                                    | the nearest place those words appear                                                                     |
 | the word / the words WORDS                              | "wrap the word this in single quotes"                                      | the same, for words that mean something else here, like "this", "that", "next" or "everything"           |
 | the next / following / previous / preceding WORDS       | "select the next budget"                                                   | the nearest after or before point                                                                        |
 | WORDS in PART                                           | "delete very in this paragraph", "format italic meow in the last two sentences" | every place WORDS are inside PART; for a command that acts on one place ("select", "go", "rewrite"), the nearest. A through B or the next WORDS in PART is the nearest |
 | every / each WORDS [in PART]                            | "format bold every deadline in this section"                               | all of them                                                                                              |
 | the start / beginning / end of TARGET                   | "go to the end of the paragraph with budget"                               | the place right before or after it                                                                       |
+| here, the cursor                                        | "delete from here to however", "select from because until the cursor"      | the word the cursor is in, all of it, or else where it is                                                |
+| back to TARGET                                          | "rewrite back to middle", "delete back to the start of the sentence"       | from the cursor back to TARGET, with it; WORDS are the nearest before the cursor                         |
+| until / up to TARGET                                    | "delete until however", "rewrite up to the end of the paragraph"           | from the cursor on to TARGET, with it; WORDS are the nearest after the cursor                            |
+| [the] rest of PART                                      | "rewrite the rest of the sentence", "delete rest of line"                  | from the cursor to the end of PART                                                                       |
 | A and B                                                 | "delete very and really"                                                   | both, where "A and B" isn't in the buffer as words: "salt and pepper" stays one target if it's there     |
 | both A and B, each of A B and C                         | "capitalize each of Monday Tuesday and Friday"                             | several, even where "A and B" is in the buffer; parts of them that overlap are one                       |
 
@@ -455,12 +459,12 @@ B takes A's capital ("Monday" → "Tuesday" at a sentence start), but the capita
 
 | Say                                                                     | Does                                                                                                                       |
 |-------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------|
-| move TARGET before / after / under DEST, move TARGET to the start / end of DEST | "move last sentence after budget", "move this section under the heading with plans", "move the item with sharks after the item with Igor" |
+| move TARGET before / after / under DEST, move TARGET to [the] start / end of DEST | "move last sentence after budget", "move this section under the heading with plans", "move the item with sharks after the item with Igor" |
 | move TARGET to / into DEST                                              | the same as "under": "select the first two items of the section with interns", then "move that to the section with open questions" |
 | copy TARGET before / after / under DEST, or to the start / end of DEST  | the same, leaving it where it was; "copy TARGET" alone copies to the kill ring, as before                                  |
 | swap A with B                                                           | "swap Monday with Tuesday", "swap this section with the next section"                                                      |
 | duplicate TARGET                                                        | a copy right after it: "duplicate this line"                                                                               |
-| rewrite TARGET                                                          | deletes it and leaves the cursor there, to dictate in its place: "Zelda, rewrite last sentence", keep talking, "go back"     |
+| rewrite TARGET                                                          | deletes it and leaves the cursor there, to dictate in its place: "Zelda, rewrite last sentence", keep talking, "go back"; "Zelda, rewrite the rest of the sentence", "Zelda, rewrite back to however" |
 | put PAIR around TARGET, wrap TARGET in / into PAIR                      | "wrap last three words in quotes", "put brackets around that", "wrap from which until context in parentheses"              |
 | remove the PAIR around TARGET, unwrap TARGET                            | "unwrap that" takes off the nearest quotes or brackets around it                                                           |
 | replace the PAIR around TARGET with PAIR, change the PAIR around TARGET to PAIR | "replace the parentheses around as noted with dashes"                                                              |
@@ -471,6 +475,7 @@ B takes A's capital ("Monday" → "Tuesday" at a sentence start), but the capita
 - **Swapping sections** swaps their levels too. "swap A with B" may have "with" in A or B; the buffer settles which "with" splits them, as for "replace".
 - **PAIR** is quotes, single quotes, parentheses (or parenthesis, parens, brackets), square brackets, dashes or commas; "quote", "bracket" and "square bracket" work too. Quotes are typographic (“ ”) where the buffer already has some. Dashes and commas take the place of the spaces around the text, and none goes at the end of a sentence: "wrap as noted earlier in commas" gives "x, as noted earlier, y". The dash is `earwig-dash`, a spaced em dash by default. "unwrap" takes off only quotes and brackets; name dashes and commas to remove them.
 - Each is one undo step. "rewrite" keeps a list item's bullet or a heading's stars; "go back" returns to where you were.
+- **"rewrite" keeps the period** of a sentence it rewrites from the middle to the end, as "the rest of the sentence" or "from other through the end of that sentence": what you dictate goes before it, as for "continue this sentence", and a question or exclamation mark you end with takes its place. A whole sentence goes with its period. "delete" always takes the period too.
 
 ### Moving and other editing
 
@@ -504,7 +509,7 @@ With the cursor in the second of `One. Tw|o. Three.`:
 | continue at the start of this sentence              | before `Two`, in the sentence: "Honestly," gives `Honestly, two.` |
 | continue, keep going                                | at the cursor                                           |
 | continue where I left off                           | where your last dictation ended, in its buffer          |
-| continue at the top / bottom / end                  | at the start or end of the buffer                       |
+| continue at [the] top / bottom / end                | at the start or end of the buffer                       |
 
 **"stop dictation"** (or "stop dictating"), said while dictating after the wake word, ends the dictation once the commands with it have run, as tapping the key would: what you said before it goes in first. It chains as any command: "scratch that and then stop dictation". With "continue" in the same chain, it stops.
 

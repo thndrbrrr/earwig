@@ -1238,6 +1238,104 @@ Who pays?
                    (earwig-insert-dictation (list "lessons learned.") (current-buffer) (point)))
                  "* Notes\n* Lessons learned\n")))
 
+(defun earwig-test-rewrite-dictate (text command dictation)
+  "Return TEXT after the voice COMMAND and then DICTATION where it leaves point."
+  (let ((inhibit-message t)
+        (earwig-flash nil)
+        (sentence-end-double-space nil))
+    (earwig-test-buffer text #'text-mode
+      (earwig-run-command command)
+      (insert (earwig--process-text dictation (current-buffer) (point))))))
+
+(ert-deftest earwig-test-rewrite-sentence-end ()
+  "From the middle of a sentence to its end, \"rewrite\" keeps its period."
+  (let ((text "And this is the other one behind it. This second sentence here.|"))
+    ;; "that sentence" is the one with "other", not the one at the cursor
+    (should (equal (earwig-test-rewrite-dictate
+                    text "rewrite from other through the end of that sentence" "first thing.")
+                   "And this is the first thing. This second sentence here."))
+    ;; A question mark dictated takes the period's place
+    (should (equal (earwig-test-rewrite-dictate
+                    text "rewrite from other through the end of that sentence" "first thing?")
+                   "And this is the first thing? This second sentence here."))
+    ;; "delete" takes the period too
+    (should (equal (let ((sentence-end-double-space nil))
+                     (earwig-test-command text #'text-mode
+                                          "delete from other through the end of that sentence"))
+                   "And this is the This second sentence here.")))
+  ;; A whole sentence goes with its period, to be dictated with one
+  (should (equal (earwig-test-rewrite-dictate "First one. Second |one here. Third."
+                                              "rewrite this sentence" "Replaced.")
+                 "First one. Replaced. Third."))
+  (should (equal (earwig-test-rewrite-dictate "First one. |Second one here. Third."
+                                              "rewrite the rest of the sentence" "Replaced.")
+                 "First one. Replaced. Third.")))
+
+(ert-deftest earwig-test-from-here ()
+  "\"here\", \"back to\", \"until\" and \"the rest of\" go from the cursor."
+  (let ((earwig-flash nil)
+        (sentence-end-double-space nil)
+        (text "Once in a while a sentence will be in the middle of |paragraphs that don't mean anything."))
+    (should (equal (earwig-test-buffer text #'text-mode
+                     (let ((inhibit-message t))
+                       (earwig-run-command "rewrite back to middle"))
+                     (should (looking-at-p "paragraphs")))
+                   "Once in a while a sentence will be in the paragraphs that don't mean anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete until mean")
+                   "Once in a while a sentence will be in the middle of anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete up to the end of the sentence")
+                   "Once in a while a sentence will be in the middle of"))
+    (should (equal (earwig-test-command text #'text-mode "delete rest of sentence")
+                   "Once in a while a sentence will be in the middle of"))
+    (should (equal (earwig-test-command text #'text-mode "delete back to the start of the sentence")
+                   "Paragraphs that don't mean anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete from here to while")
+                   "Once in a paragraphs that don't mean anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete from sentence will to the cursor")
+                   "Once in a while a paragraphs that don't mean anything."))
+    ;; In a word, here is all of it
+    (should (equal (earwig-test-command
+                    "Once in a while a sentence will be in the middle of para|graphs that don't mean anything."
+                    #'text-mode "delete back to middle")
+                   "Once in a while a sentence will be in the that don't mean anything."))
+    ;; "back to" looks before the cursor, "until" after it
+    (should (equal (earwig-test-command "middle a middle b |c middle d" #'text-mode
+                                        "delete back to middle")
+                   "middle a c middle d"))
+    (should (equal (earwig-test-command "middle a middle b |c middle d" #'text-mode
+                                        "delete until middle")
+                   "middle a middle b d"))
+    (should (equal (earwig-test-command "One two |three four\nfive" #'text-mode
+                                        "delete the rest of the line")
+                   "One two\nfive"))
+    (should (equal (earwig-test-command "- one two |three four\n- five\n" #'org-mode
+                                        "delete rest of this item")
+                   "- one two\n- five\n"))
+    ;; At the end already, there's nothing to delete
+    (should-error (earwig-test-buffer "Done.|" #'text-mode
+                    (earwig-cmd-edit 'delete (car (earwig--parse-rule 'earwig-target
+                                                                      "the rest of the sentence"))))
+                  :type 'user-error)))
+
+(ert-deftest earwig-test-continue-at-without-the ()
+  (should (equal (earwig-find-command "continue at end") '(earwig-say-continue-at "end")))
+  (should (equal (earwig-find-command "continue at the top") '(earwig-say-continue-at "top"))))
+
+(ert-deftest earwig-test-span-from-first ()
+  "The end of a span is looked for from its start."
+  (let ((earwig-flash nil)
+        (sentence-end-double-space nil))
+    (should (equal (earwig-test-command "One two. Three four. Five six.|" #'text-mode
+                                        "delete from two through the next sentence")
+                   "One Five six."))
+    (should (equal (earwig-test-command "Alpha beta.\n\nGamma |delta." #'text-mode
+                                        "delete from beta through the end of this paragraph")
+                   "Alpha\n\nGamma delta."))
+    ;; "here" is still the cursor
+    (should (equal (earwig-test-command "Alpha beta gamma |delta." #'text-mode
+                                        "delete from beta to here")
+                   "Alpha delta."))))
+
 (ert-deftest earwig-test-wrap ()
   (let ((earwig-flash nil))
     (should (equal (earwig-test-command "The budget is final.|" #'text-mode
@@ -1285,7 +1383,17 @@ Who pays?
     ;; "to the end of" is still the end of
     (should (equal (earwig-test-command "One. Two.|" #'text-mode
                                         "move the first sentence of this paragraph to the end of this paragraph")
-                   "Two. One."))))
+                   "Two. One."))
+    ;; "the" is optional
+    (should (equal (earwig-test-command "One two. |Three four. Five six.\n\nSeven." #'text-mode
+                                        "move this sentence to end of paragraph")
+                   "One two. Five six. Three four.\n\nSeven."))
+    (should (equal (earwig-test-command "|One. Two. Three. Four.\n\nFive." #'text-mode
+                                        "move next two sentences to end of paragraph")
+                   "Three. Four. One. Two.\n\nFive."))
+    (should (equal (earwig-test-command "One two. |Three four. Five six." #'text-mode
+                                        "move this sentence to beginning of paragraph")
+                   "Three four. One two. Five six."))))
 
 (ert-deftest earwig-test-checkbox-targets ()
   "\"checkbox\" is an item with one; items and checkboxes move under each other."
