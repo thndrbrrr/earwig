@@ -1,6 +1,6 @@
 # Earwig manual
 
-The [README](../README.md) covers installing Earwig, setting it up and everyday use. This manual is the full reference: every command and its details, how dictation is cleaned up, the speech server, all options, and writing commands of your own.
+The [README](../README.md) covers installing Earwig, setting it up and everyday use, and the [tutorial](tutorial.md) (`M-x earwig-tutorial`) teaches it step by step. This manual is the full reference: every command and its details, how dictation is cleaned up, the speech server, all options, and writing commands of your own.
 
 Earwig is made for writing structured text, prose and notes in Org and Markdown above all, not code: its targets are words, sentences, paragraphs, items and sections, and nothing in it knows a programming language's syntax.
 
@@ -52,15 +52,15 @@ There are two ways to have Earwig listen, and they work together:
 
 The keys keep working in hands-free mode.
 
-|                                 | Hands-free mode                                                    | With the keys only                                                |
-|---------------------------------|--------------------------------------------------------------------|-------------------------------------------------------------------|
-| Needs                           | Pincer                                                             | Pincer, or sox                                                    |
-| On with                         | `earwig-listen-mode` (turns `earwig-mode` on too)                  | `earwig-mode`                                                     |
-| Microphone                      | open all the time                                                  | open all the time when Pincer records; only while recording with sox |
-| A command                       | "Zelda" and the command, pause                                     | tap Cmd-f, say it, pause                                          |
-| Dictation                       | "Zelda, continue …" (or "continue this sentence", …)               | tap Cmd-d, or hold the space bar                                  |
-| A command while dictating       | "Zelda" and the command, at any moment, when Pincer also records   | pause, then "Zelda" and the command                               |
-| Ending dictation                | "Zelda, stop dictation"                                            | tap the key again, or "Zelda, stop dictation"                     |
+|                           | Hands-free mode                                                         | With the keys only                                                   |
+|---------------------------|-------------------------------------------------------------------------|----------------------------------------------------------------------|
+| Needs                     | Pincer                                                                  | Pincer, or sox                                                       |
+| On with                   | `earwig-listen-mode` (turns `earwig-mode` on too)                       | `earwig-mode`                                                        |
+| Microphone                | open all the time                                                       | open all the time when Pincer records; only while recording with sox |
+| A command                 | "Zelda" and the command, pause                                          | tap Cmd-f, say it, pause                                             |
+| Dictation                 | "Zelda, dictation" or "Zelda, continue …" ("continue this sentence", …) | tap Cmd-d, or hold the space bar                                     |
+| A command while dictating | "Zelda" and the command, at any moment, when Pincer also records        | pause, then "Zelda" and the command                                  |
+| Ending dictation          | "Zelda, stop dictation"                                                 | tap the key again, or "Zelda, stop dictation"                        |
 
 **The wake word works with the keys too.** It's `earwig-wake-words` ("zelda"), and must be the word of Pincer's model. In hands-free mode Pincer hears it in the sound itself, whether you're dictating or not, so it needs no pause before it. With the keys only, or with sox, Earwig looks for it at the start of what it transcribes after a pause, once a key has started dictation ([Commands while dictating](#commands-while-dictating)).
 
@@ -219,7 +219,7 @@ On macOS it reads the press-and-hold setting of the app `org.gnu.Emacs`; for an 
 
 ### How a command is recognized
 
-- Tap Cmd-f (or keypad Enter), or use another key with the mode `command`, and say the command. Pause when you're done, or tap it again: recording stops after `earwig-command-pause` seconds of silence (1.5) once what you've said is a complete command (or ends with "cancel"). To stop commands only with the key, set `earwig-command-key-stops-at-pause` to nil. Earwig transcribes it as you speak to tell, and runs it as heard then. After "go to line" without its number, or a chain ending in "and then", it waits longer, `earwig-unfinished-command-pause` (3 s), before giving up. The same pauses end a command after a wake word, outside dictation or in it. Commands that take any words, like "select WORDS", are complete after the first word, so don't pause inside those. All of what you say has to read as commands; case and punctuation don't matter, and if it doesn't read as said, your `earwig-corrections-commands` are applied and it's tried again (all your corrections apply to every transcription anyway). "what can I say" lists the commands.
+- Tap Cmd-f (or keypad Enter), or use another key with the mode `command`, and say the command. Pause when you're done, or tap it again: recording stops after `earwig-command-pause` seconds of silence (1.5) once what you've said is a complete command (or ends with "cancel"). To stop commands only with the key, set `earwig-command-key-stops-at-pause` to nil. Earwig transcribes it as you speak to tell, and runs it as heard then. After "go to line" without its number, or a chain ending in "and then", it waits longer, `earwig-unfinished-command-pause` (3 s), before giving up. The same pauses end a command after a wake word, outside dictation or in it. Commands that take any words, like "select WORDS", are complete after the first word, so don't pause inside those. All of what you say has to read as commands; case and punctuation don't matter, and if it doesn't read as said, your `earwig-corrections-commands` are applied and it's tried again (all your corrections apply to every transcription anyway). **A verb heard in another form** reads as the command's: "stopped dictation", "continued", "scratched that", "undid that", "copied last word", and for verbs of two words "title cased", "titlecased" or "title-cased". Only the first word of a command (and of each after "and then") is changed, only to a word the commands have, and only when what you said doesn't read as it is, so "select stopped" still selects "stopped". "what can I say" lists the commands.
 - While dictating, say "Zelda" and the command: see [Commands while dictating](#commands-while-dictating).
 - Each change a command makes is one undo step.
 - Say several commands in a row and they run one after another: "select last sentence cut that go to bottom paste". "and then" between them is optional: "format bold results and then select the last sentence and then cut that". Each is its own undo step, and the chain stops at one that fails. A command that prompts, like "search", waits for you to answer before the next one runs. See [Several commands in a row](#several-commands-in-a-row) for how Earwig tells where one ends.
@@ -256,7 +256,7 @@ You never have to leave dictation to give a command, or a chain of them. While y
 - What only writes forward, where you're dictating, needs no wake word: spoken punctuation, "new line", "new paragraph", and in Org and Markdown "new heading" and "new item" (see [Headings and lists](#headings-and-lists-org-and-markdown)). Everything that changes what's already there, moves, or runs something does.
 - Dictation follows point. After "Zelda, go to top", or after you click somewhere else, what you say next goes there, even mid-sentence. What you'd already said before you moved still goes where you said it, where its provisional text showed. Leaving evil's insert state, which moves point back a character, doesn't count as moving.
 - A command runs where you started it: a click while you say it, or before it has run, doesn't move it, and dictation goes on where the command leaves point. The same outside dictation. If the command turns out not to be one, the click counts.
-- Each stretch of dictation between commands, or before you move, is one undo step, and it's what "scratch that" takes back.
+- Each stretch of dictation between commands, or before you move, is one undo step. "scratch that" takes back less: what you said since the last pause.
 - The wake words are in `earwig-wake-words` ("zelda"), one or several, each one or more words: the words of Pincer's model, see [Hands-free mode](#hands-free-mode). To have a dictation key only ever dictate, turn it off: `(setopt earwig-wake-word-commands nil)`.
 
 ### Hands-free mode
@@ -307,7 +307,7 @@ Every verb works on every target: "select last two words", "delete that", "capit
 | A through B, A until B, from A to / until / through B   | "cut because through Friday", "copy from however until shown"              | from the nearest A that has a B after it to the end of the first such B                                  |
 | TARGET through TARGET, from TARGET to TARGET            | "select the second sentence through the end of this paragraph", "rewrite from other through the end of that sentence" | from the start of the first to the end of the second, whichever comes first in the buffer; the second is looked for from the first, so "that sentence" is the one with "other" in it |
 | any other words                                         | "capitalize emacs lisp"                                                    | the nearest place those words appear                                                                     |
-| the word / the words WORDS                              | "wrap the word this in single quotes"                                      | the same, for words that mean something else here, like "this", "that", "next" or "everything"           |
+| [the] word / the words WORDS                            | "wrap the word this in single quotes", "delete word it"                    | the same, for words that mean something else here, like "this", "that", "next" or "everything"           |
 | the next / following / previous / preceding WORDS       | "select the next budget"                                                   | the nearest after or before point                                                                        |
 | WORDS in PART                                           | "delete very in this paragraph", "format italic meow in the last two sentences" | every place WORDS are inside PART; for a command that acts on one place ("select", "go", "rewrite"), the nearest. A through B or the next WORDS in PART is the nearest |
 | every / each WORDS [in PART]                            | "format bold every deadline in this section"                               | all of them                                                                                              |
@@ -356,7 +356,7 @@ A part of the buffer is a UNIT, with a QUANTITY before it and a FILTER after it,
 - **Several parts.** "the first sentence of every paragraph" is one sentence per paragraph, skipping paragraphs with too few. Units next to each other are one target ("the third through fifth words"); with a filter they're separate ones, which "delete" and the other verbs act on each of, and "select" can't take. An item counts its own text, not its sub-items: "the first word of every item" counts each item once.
 - **"this" and "next" inside a part:** "this sentence in the second paragraph" works only if the cursor is in that paragraph, and "the next sentence in the second paragraph" is the first one after the cursor there.
 - **Sentences** end where Emacs's sentence motion says they do. Emacs expects two spaces after a sentence unless `sentence-end-double-space` is nil, so for text with one space, set `(setopt sentence-end-double-space nil)`; otherwise a paragraph is one long sentence. A period inside emphasis, as in `*… wait.*`, ends a sentence too.
-- **Last and next sentences.** The sentence the cursor is inside isn't the last or the next one: in `One. Two| three. Four.` "last sentence" (or "previous") is `One.` and "next sentence" is `Four.`. Right after a sentence, or just before its period, it's the last one. "last word" leaves the punctuation after the word alone. In evil's normal state the character under the cursor counts as before point.
+- **Last and next sentences.** The sentence the cursor is inside isn't the last or the next one: in `One. Two| three. Four.` "last sentence" (or "previous") is `One.` and "next sentence" is `Four.`. Right after a sentence, or just before its period, it's the last one. The same goes for paragraphs: "next paragraph" inside one is the one after it, and "last paragraph" the one before, unless the cursor is at its end. "last word" leaves the punctuation after the word alone. In evil's normal state the character under the cursor counts as before point.
 
 More about targets:
 
@@ -487,7 +487,7 @@ B takes A's capital ("Monday" → "Tuesday" at a sentence start), but the capita
 | go back                                     | back to where point was before the last "go" (or "next one" after "go"); again, to where it went |
 | paste                                       | the buffer's own paste, spaced from the words around it as dictation is; see below              |
 | new line, new paragraph                     |                                                                                                  |
-| scratch that                                | deletes the last dictation                                                                       |
+| scratch that                                | deletes the last dictation, up to the pause before it                                            |
 | undo, redo                                  |                                                                                                  |
 
 - **Cut and paste:** "cut last sentence and then go before mercy and then paste" puts the sentence there with a space on either side, as dictation would; "move last sentence before mercy" does the same in one. Lines cut or copied whole ("cut this line", "copy last two lines") go in as lines: before the line point is on, or after it when point is at the end of its text.
@@ -508,11 +508,13 @@ With the cursor in the second of `One. Tw|o. Three.`:
 | continue after this sentence, add after …           | between `Two.` and `Three.`, as a new sentence          |
 | continue before this sentence, add before …         | before `Two.`, as a new sentence                        |
 | continue at the start of this sentence              | before `Two`, in the sentence: "Honestly," gives `Honestly, two.` |
-| continue, keep going                                | at the cursor                                           |
+| continue, keep going, dictation, start dictation    | at the cursor                                           |
 | continue where I left off                           | where your last dictation ended, in its buffer          |
 | continue at [the] top / bottom / end                | at the start or end of the buffer                       |
 
-**"stop dictation"** (or "stop dictating"), said while dictating after the wake word, ends the dictation once the commands with it have run, as tapping the key would: what you said before it goes in first. It chains as any command: "scratch that and then stop dictation". With "continue" in the same chain, it stops.
+**"dictation"** (or "start dictation") starts dictation at the cursor, as "continue" does.
+
+**"stop dictation"** (or "stop dictating", "stop the dictation"), said while dictating after the wake word, ends the dictation once the commands with it have run, as tapping the key would: what you said before it goes in first. It chains as any command: "scratch that and then stop dictation". With "continue" in the same chain, it stops.
 
 - **Any target** works, as "last" and "next" count for [targets](#units-quantities-and-filters): "continue the last sentence of this paragraph", "continue the paragraph with budget", "continue that" (the end of what you dictated last), "continue after budget".
 - **"continue TARGET"** goes where "go into" does, to the end of its own text: a sentence's before its period (and inside closing quotes, brackets and emphasis: `"Go|."`), a list item's before its sub-items, a heading's before its subheadings. "continue at the start of / the end of TARGET" goes exactly there.
@@ -809,7 +811,7 @@ All options live under `M-x customize-group RET earwig RET`, the speech server, 
 - **`earwig-dictation-pause`** – Seconds of silence that end a stretch of dictation (1.5).
 - **`earwig-dictation-silence-timeout`** – Seconds without speech after which dictation stops by itself (120; nil to stop it only with its key or by voice). As long as you keep talking, it goes on; not while a push-to-talk key is held.
 - **`earwig-command-preview`**, **`earwig-provisional-command-display`** – Whether a command said with a command key shows in the echo area as you say it (on), and whether a command given while dictating shows in the buffer (the default) or the echo area.
-- **`earwig-flash`**, **`earwig-flash-duration`** – Whether the text a command put in, moved or wrapped flashes, so you see where it went (on), and for how long (1.5 s). "where is TARGET" flashes either way.
+- **`earwig-flash`**, **`earwig-flash-duration`** – Whether the text a command put in, moved, wrapped or changed flashes, so you see where it went or what changed (on), and for how long (1.5 s): a word capitalized or upper-cased, text formatted, each replacement, sentences joined, an Org heading marked done or its schedule. "where is TARGET" flashes either way.
 - **`earwig-dash`** – The dash "wrap TARGET in dashes" puts on either side, with its spaces (`" — "`).
 - **`earwig-corrections`**, **`earwig-corrections-commands`**, **`earwig-corrections-learned`** – "Wrong => right" corrections: for every transcription, for commands only, and those made with Cmd-e.
 - **`earwig-filler-words`**, **`earwig-keep-capitalized`** – Words dropped from dictation, and words that keep their capital mid-sentence.
@@ -874,6 +876,7 @@ Run `M-x earwig-check-setup` first. Beyond what it finds:
 - `earwig-stream.el`: streaming dictation and provisional text
 - `earwig-hold.el`: tap versus hold, and push-to-talk
 - `earwig-check.el`: `M-x earwig-check-setup`
+- `earwig-tutorial.el`: `M-x earwig-tutorial`, which opens `docs/tutorial.md`, in a frame of its own, beside fresh copies of the practice files in `docs/tutorial/`
 - `earwig-pincer.el`: recording through Pincer, and hands-free mode, commands after the wake word Pincer listens for
 - `docs/roadmap/`: what's planned
 - `test/earwig-test.el`: the tests

@@ -1331,6 +1331,30 @@ Who pays?
   (should (equal (earwig-find-command "continue at end") '(earwig-say-continue-at "end")))
   (should (equal (earwig-find-command "continue at the top") '(earwig-say-continue-at "top"))))
 
+(ert-deftest earwig-test-next-paragraph-from-inside ()
+  "The paragraph point is inside isn't the next or the last one."
+  (let ((text "One a. One b.\n\nTwo a|. Two b.\n\nThree a. Three b.\n")
+        (sentence-end-double-space nil)
+        (transient-mark-mode t)
+        (inhibit-message t))
+    (dolist (mode '(text-mode org-mode))
+      (pcase-dolist (`(,command . ,expected)
+                     '(("select next paragraph" . "Three a. Three b.")
+                       ("select previous paragraph" . "One a. One b.")
+                       ("select last paragraph" . "One a. One b.")))
+        (ert-info ((format "%s in %s" command mode))
+          (earwig-test-buffer text mode
+            (earwig-run-command command)
+            (should (equal (buffer-substring (region-beginning) (region-end)) expected))))))
+    ;; At its end, it's still the last one, and the next is the one after
+    (dolist (command '("select last paragraph" "select this paragraph"))
+      (earwig-test-buffer "One a.\n\nTwo a. Two b.|\n\nThree a.\n" #'text-mode
+        (earwig-run-command command)
+        (should (equal (buffer-substring (region-beginning) (region-end)) "Two a. Two b."))))
+    (earwig-test-buffer "One a.\n\nTwo a. Two b.|\n\nThree a.\n" #'text-mode
+      (earwig-run-command "select next paragraph")
+      (should (equal (buffer-substring (region-beginning) (region-end)) "Three a.")))))
+
 (ert-deftest earwig-test-span-from-first ()
   "The end of a span is looked for from its start."
   (let ((earwig-flash nil)
@@ -2548,7 +2572,6 @@ Alternating between plus and minus AMPLITUDE, as a unibyte string."
   `(let ((earwig--stream-dir (make-temp-file "earwig-test-" t))
          (earwig--stream-process nil)
          (earwig--stream-target (copy-marker (point) t))
-         (earwig--stream-start (copy-marker (point)))
          (earwig--stream-join nil)
          (earwig--stream-moves nil)
          (earwig--stream-segment-start 0)
@@ -3772,6 +3795,27 @@ middle of speech."
        (earwig--stream-insert "Zero." 200)
        (should (equal (buffer-string) "Zero. First. Two."))))))
 
+(ert-deftest earwig-test-stream-scratch-segment ()
+  "\"scratch that\" takes back only what was said since the last pause."
+  (with-temp-buffer
+    (set-window-buffer nil (current-buffer))
+    (buffer-enable-undo)
+    (earwig-test-streaming
+     (let ((earwig-wake-word-commands t)
+           (inhibit-message t)
+           ran)
+       (cl-letf (((symbol-function 'run-at-time)
+                  (lambda (_time _repeat function &rest args) (setq ran (cons function args)))))
+         (earwig--stream-insert "We leave on Friday." 0)
+         (earwig--stream-insert "Maybe Saturday." 100)
+         (should (equal (buffer-string) "We leave on Friday. Maybe Saturday."))
+         (earwig--stream-insert "Zelda, scratch that." 200)
+         (apply ran)
+         (should (equal (buffer-string) "We leave on Friday."))
+         ;; Dictation goes on after what's left
+         (earwig--stream-insert "Maybe Sunday." 300)
+         (should (equal (buffer-string) "We leave on Friday. Maybe Sunday.")))))))
+
 (ert-deftest earwig-test-stream-command-markup ()
   "\"scratch that\" after a command that added markup leaves the markup."
   (with-temp-buffer
@@ -4498,6 +4542,412 @@ speech, still shows, before the command's mark."
           (should (= sent 3)))
       (delete-process proc)
       (delete-file file))))
+
+;;;; The tutorial
+
+(defconst earwig-test-tutorial-directory
+  (expand-file-name "../docs/tutorial/"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The tutorial's practice files.")
+
+(defun earwig-test-tutorial-run (file steps)
+  "Return (TEXT . REGION) after STEPS in a fresh copy of the practice FILE.
+FILE nil is an empty Org buffer, as notes.org.  Point starts at the end.
+A step starting with \"> \" is dictated there, the others are commands."
+  (let ((inhibit-message t)
+        (earwig-flash nil)
+        (transient-mark-mode t))
+    (with-temp-buffer
+      (when file
+        (insert-file-contents (expand-file-name file earwig-test-tutorial-directory)))
+      (if (and file (string-suffix-p ".md" file)) (markdown-mode) (org-mode))
+      (setq-local sentence-end-double-space nil)
+      (goto-char (point-max))
+      (dolist (step steps)
+        (if (string-prefix-p "> " step)
+            (earwig--insert-transcription (substring step 2) (point-marker))
+          (earwig-run-command step)))
+      (cons (buffer-string)
+            (and (use-region-p)
+                 (buffer-substring-no-properties (region-beginning) (region-end)))))))
+
+(defconst earwig-test-tutorial-exercises
+  '(;; Lessons 1 to 5, in notes.org
+    (nil ("> Um, so this weekend we're going to the lake." "> I think we should leave early.")
+         "So this weekend we're going to the lake. I think we should leave early.")
+    (nil ("> Dear Sam comma thanks for the map period" "> Did you get the keys question mark"
+          "> New paragraph." "> We need three things colon bread comma cheese and apples period")
+         "Dear Sam, thanks for the map. Did you get the keys?\n\nWe need three things: bread, cheese and apples.")
+    ;; Lesson 2 after Lesson 1, on a paragraph of its own
+    (nil ("> Um, so this weekend we're going to the lake." "> I think we should leave early."
+          "> New paragraph." "> Dear Sam comma thanks for the map period")
+         "I think we should leave early.\n\nDear Sam, thanks for the map.")
+    (nil ("> The trip took a literal period of time.") "The trip took a period of time.")
+    (nil ("> Quote, see you there, exclamation mark quote, she said.") "\"See you there!\" she said.")
+    (nil ("> We leave on Friday." "> Maybe Saturday." "scratch that") "We leave on Friday.")
+    (nil ("> We leave on Friday after work, or maybe not." "delete last three words")
+         "We leave on Friday after work.")
+    (nil ("> We should stop for." "> Dinner on the way." "join last sentence")
+         "We should stop for dinner on the way.")
+    (nil ("> I think so." "> Then we go." "join last sentence with comma") "I think so, then we go.")
+    (nil ("> New heading. Weekend at the lake. We leave on Friday." "> New subheading. Packing."
+          "> New item, sleeping bags." "> New item, sunscreen." "> New sub item, the strong one."
+          "> New heading. Food." "> New checkbox, bread." "> New checkbox, cheese.")
+         "* Weekend at the lake
+We leave on Friday.
+** Packing
+- Sleeping bags
+- Sunscreen
+  - The strong one
+** Food
+- [ ] Bread
+- [ ] Cheese")
+    (nil ("> We need a new item for the list.") "We need a new item for the list.")
+    ;; Lesson 6
+    ("practice.org" ("capitalize hiking") "Sam wants to go Hiking on Saturday.")
+    ("practice.org" ("delete last sentence")
+     "The [[https://example.com/cabins][cabin booking page]] lists two cabins.\n")
+    ("practice.org" ("select last two words") nil "a fireplace")
+    ("practice.org" ("title case the heading with open questions") "* Open Questions")
+    ("practice.org" ("uppercase the word coffee") "- COFFEE")
+    ("practice.org" ("select hiking" "uppercase that") "go HIKING on")
+    ;; Lesson 7
+    ("practice.org" ("go after hours" "select this sentence") nil "The drive takes about three hours.")
+    ("practice.org" ("go after hours" "select next sentence") nil "We should stop for dinner on the way.")
+    ("practice.org" ("go after hours" "select last two sentences")
+     nil "We leave on Friday after work. The drive takes about three hours.")
+    ("practice.org" ("go after hours" "select the third word") nil "takes")
+    ("practice.org" ("go after hours" "select this paragraph")
+     nil "We leave on Friday after work. The drive takes about three hours. We should stop for dinner on the way.")
+    ("practice.org" ("go after hours" "select this section") nil
+     "* Plan
+We leave on Friday after work. The drive takes about three hours. We should stop for dinner on the way.
+
+Sam wants to go hiking on Saturday. Alex would rather rent a boat. Maybe we can do both.")
+    ("practice.org" ("go after hours" "select next heading") nil "Packing")
+    ("practice.org" ("go after jackets" "select this item") nil "- Rain jackets")
+    ("practice.org" ("go after jackets" "select next item") nil "- Board games")
+    ("practice.org" ("go after jackets" "select the first two items") nil "- Sleeping bags\n- Sunscreen")
+    ("practice.org" ("go after jackets" "uppercase this line") "- RAIN JACKETS\n")
+    ("practice.org" ("go after jackets" "uppercase the third through fifth items")
+     "- RAIN JACKETS\n- BOARD GAMES\n- COFFEE\n")
+    ;; Lesson 8
+    ("practice.org" ("delete the sentence with dinner")
+     "We leave on Friday after work. The drive takes about three hours.\n")
+    ("practice.org" ("delete the last item of the section with open questions")
+     "* Open questions\n- Who brings the tent?\n* TODO")
+    ("practice.org" ("uppercase the first word of every item in the section with open questions")
+     "- WHO brings the tent?\n- DO we need a fishing license?")
+    ("practice.org" ("select the item with coffee") nil "- Coffee")
+    ("practice.org" ("select the second sentence of the paragraph with hiking")
+     nil "Alex would rather rent a boat.")
+    ("practice.org" ("delete every checkbox with cheese") "- [ ] Bread\n- [ ] Apples")
+    ("practice.org" ("select the third item of the section with packing") nil "- Rain jackets")
+    ("practice.org" ("capitalize each of hiking boat and dinner")
+     "stop for Dinner on the way.\n\nSam wants to go Hiking on Saturday. Alex would rather rent a Boat.")
+    ;; Lesson 9
+    ("practice.org" ("delete from rather through boat") "Alex would. Maybe we can do both.")
+    ("practice.org" ("go before rather" "rewrite the rest of the sentence" "> prefer a canoe")
+     "Alex would prefer a canoe. Maybe we can do both.")
+    ("practice.org" ("go before rather" "delete until boat") "Alex would. Maybe we can do both.")
+    ("practice.org" ("go before rather" "delete back to the start of the sentence")
+     "Saturday. Rather rent a boat. Maybe")
+    ("practice.org" ("go before rather" "select from Sam through boat")
+     nil "Sam wants to go hiking on Saturday. Alex would rather rent a boat")
+    ;; Lesson 10
+    ("practice.org" ("go after hours" "continue" "> or four with traffic")
+     "about three hours or four with traffic. We should")
+    ;; Lesson 11
+    ("practice.org" ("go after hours" "continue this sentence" "> or four with traffic")
+     "about three hours or four with traffic. We should")
+    ("practice.org" ("add to the paragraph with hiking" "> Jo just wants to sleep.")
+     "Maybe we can do both. Jo just wants to sleep.\n")
+    ("practice.org" ("continue after the paragraph with hiking" "> Jo will bring the snacks.")
+     "Maybe we can do both.\n\nJo will bring the snacks.\n* Packing")
+    ("practice.org" ("go after hours" "continue at the start of this sentence" "> Honestly,")
+     "Honestly, the drive takes")
+    ("practice.org" ("go to bottom" "rewrite last sentence" "> It sleeps four." "go back")
+     "lists two cabins. It sleeps four.\n")
+    ("practice.org" ("go before would" "rewrite the rest of the sentence" "> wants to fish")
+     "Alex wants to fish. Maybe")
+    ("practice.org" ("go into the heading with food" "> New checkbox, pasta." "go back")
+     "- [ ] Marshmallows\n- [ ] Pasta\n* Open questions")
+    ;; Lesson 12
+    ("practice.org" ("replace Friday with Thursday") "We leave on Thursday after work.")
+    ("practice.org" ("replace cabin with cottage everywhere")
+     "* TODO Book the cottage\nThe [[https://example.com/cabins][cottage booking page]] lists two cabins.")
+    ("practice.org" ("replace the second item of the section with open questions with who brings the stove")
+     "- Who brings the tent?\n- Who brings the stove?\n")
+    ("practice.org" ("replace the second word of the heading with open questions with issues")
+     "* Open issues\n")
+    ("practice.org" ("replace the last sentence with it sleeps four") "lists two cabins. It sleeps four.\n")
+    ;; Lesson 13
+    ("practice.org" ("format bold fireplace") "The small one has a *fireplace*.")
+    ("practice.org" ("format italic last sentence") "/The small one has a fireplace./")
+    ("practice.org" ("format strike through the item with coffee") "- +Coffee+")
+    ("practice.org" ("format code the word cabins") "lists two ~cabins~.")
+    ("practice.org" ("format bold the first word of every item in the section with packing")
+     "- *Sleeping* bags\n- *Sunscreen*\n- *Rain* jackets\n- *Board* games\n- *Coffee*\n** Food\n- [ ] *Bread*")
+    ("practice.org" ("format bold fireplace" "format bold fireplace") "has a fireplace.")
+    ;; Lesson 14
+    ("practice.org" ("move the item with coffee under the heading with food")
+     "- Board games\n** Food\n- [ ] Bread\n- [ ] Cheese\n- [ ] Apples\n- [ ] Marshmallows\n- Coffee\n")
+    ("practice.org" ("move the item with coffee before the item with sunscreen")
+     "- Sleeping bags\n- Coffee\n- Sunscreen\n")
+    ("practice.org" ("move the section with open questions after the section with plan")
+     "do both.\n* Open questions\n- Who brings the tent?\n- Do we need a fishing license?\n* Packing")
+    ("practice.org" ("move last sentence to the start of this paragraph")
+     "The small one has a fireplace. The [[https://example.com/cabins][cabin booking page]] lists two cabins.")
+    ("practice.org" ("swap the item with bread with the item with apples")
+     "- [ ] Apples\n- [ ] Cheese\n- [ ] Bread\n")
+    ("practice.org" ("swap Friday with Saturday") "We leave on Saturday after work.")
+    ("practice.org" ("copy the item with sunscreen under the heading with open questions")
+     "- Do we need a fishing license?\n- Sunscreen\n* TODO")
+    ("practice.org" ("duplicate the item with coffee") "- Coffee\n- Coffee\n")
+    ("practice.org" ("wrap fireplace in quotes") "has a \"fireplace\".")
+    ("practice.org" ("wrap last two words in parentheses") "has (a fireplace).")
+    ("practice.org" ("wrap after work in commas") "We leave on Friday, after work.")
+    ("practice.org" ("new item under the item with board games" "> Cards")
+     "- Board games\n  - Cards\n- Coffee")
+    ("practice.org" ("duplicate the item with coffee and then replace coffee with tea in that")
+     "- Coffee\n- Tea\n")
+    ;; Lesson 15
+    ("practice.org" ("go to bottom select last sentence format bold")
+     "lists two cabins. *The small one has a fireplace.*")
+    ("practice.org" ("replace Friday with Thursday and then replace Saturday with Sunday")
+     "on Thursday after work")
+    ("practice.org" ("move the second through fourth items of the section with packing under the heading with open questions and then format bold the first word of every item in that")
+     "* Packing
+- Sleeping bags
+- Coffee
+** Food
+- [ ] Bread
+- [ ] Cheese
+- [ ] Apples
+- [ ] Marshmallows
+* Open questions
+- Who brings the tent?
+- Do we need a fishing license?
+- *Sunscreen*
+- *Rain* jackets
+- *Board* games
+")
+    ;; Lesson 16
+    ("practice.org" ("continue after the paragraph with hiking"
+                     "> I called Sam today. The cabin has room for six."
+                     "replace six with five in last sentence" "> We still need a tent."
+                     "new item under the heading with open questions" "> Who brings the stove?"
+                     "go back" "> Alex will buy the food."
+                     "move the item with coffee under the heading with food and then format bold that")
+     "* Plan
+We leave on Friday after work. The drive takes about three hours. We should stop for dinner on the way.
+
+Sam wants to go hiking on Saturday. Alex would rather rent a boat. Maybe we can do both.
+
+I called Sam today. The cabin has room for five. We still need a tent. Alex will buy the food.
+* Packing
+- Sleeping bags
+- Sunscreen
+- Rain jackets
+- Board games
+** Food
+- [ ] Bread
+- [ ] Cheese
+- [ ] Apples
+- [ ] Marshmallows
+- *Coffee*
+* Open questions
+- Who brings the tent?
+- Do we need a fishing license?
+- Who brings the stove?
+")
+    ;; Lesson 18
+    ("practice.md" ("format bold the item with coffee") "- **Coffee**")
+    ("practice.md" ("format italic sunscreen") "- _Sunscreen_")
+    ("practice.md" ("format underline the word plan") "## <u>Plan</u>")
+    ("practice.md" ("move the item with coffee under the heading with plan")
+     "on the way.\n- Coffee\n")
+    ("practice.md" ("swap the section with packing with the section with plan")
+     "# Weekend at the lake\n\n## Packing")
+    ("practice.md" ("new checkbox under the heading with open questions" "> Bring a map")
+     "- Do we need a fishing license?\n- [ ] Bring a map")
+    ;; Lesson 19
+    ("practice.org" ("mark done") "* DONE Book the cabin")
+    ("practice.org" ("schedule for tomorrow") "* TODO Book the cabin\nSCHEDULED: <"))
+  "The tutorial's exercises: (FILE STEPS TEXT [REGION]).
+After STEPS in FILE, as `earwig-test-tutorial-run' takes them, the buffer
+has TEXT in it, unless it's nil, and REGION is selected, if given.")
+
+(ert-deftest earwig-test-tutorial-exercises ()
+  "What docs/tutorial.md says each exercise gives."
+  (let ((markdown (require 'markdown-mode nil t)))
+    (pcase-dolist (`(,file ,steps ,text . ,region) earwig-test-tutorial-exercises)
+      (when (or markdown (not (and file (string-suffix-p ".md" file))))
+        (ert-info ((format "%s: %S" (or file "notes.org") steps))
+          (pcase-let ((`(,buffer . ,selected) (earwig-test-tutorial-run file steps)))
+            (when text
+              (should (string-search text buffer)))
+            (when region
+              (should (equal selected (car region))))))))))
+
+(ert-deftest earwig-test-tutorial ()
+  "`earwig-tutorial' opens fresh copies, and starts over when run again."
+  (let ((guide (expand-file-name "tutorial.md" earwig-tutorial-directory))
+        (inhibit-message t)
+        first)
+    (unwind-protect
+        (progn
+          (earwig-tutorial)
+          (should (equal (buffer-name) "notes.org"))
+          (should (derived-mode-p 'org-mode))
+          (should (equal (buffer-string) ""))
+          (should (equal (mapcar #'buffer-name earwig-tutorial--buffers)
+                         '("practice.md" "practice.org" "notes.org")))
+          (should (equal (window-buffer (window-left (selected-window)))
+                         (get-file-buffer guide)))
+          (should (with-current-buffer (get-file-buffer guide) buffer-read-only))
+          (with-current-buffer "practice.org"
+            (should (derived-mode-p 'org-mode))
+            (should-not sentence-end-double-space)
+            (should (string-prefix-p "#+TITLE: Weekend at the lake" (buffer-string)))
+            (erase-buffer))
+          ;; Reset starts one buffer over, with its local settings
+          (with-current-buffer "practice.org"
+            (should (equal (buffer-string) ""))
+            (earwig-tutorial-reset)
+            (should (string-prefix-p "#+TITLE: Weekend at the lake" (buffer-string)))
+            (should-not (buffer-modified-p))
+            (should-not sentence-end-double-space)
+            (should (derived-mode-p 'org-mode))
+            (erase-buffer))
+          (with-temp-buffer
+            (should-error (earwig-tutorial-reset) :type 'user-error))
+          (setq first earwig-tutorial--directory)
+          (earwig-tutorial)
+          ;; Fresh copies, in a new directory; the old one is gone
+          (should-not (equal earwig-tutorial--directory first))
+          (should-not (file-exists-p first))
+          (with-current-buffer "practice.org"
+            (should (string-prefix-p "#+TITLE:" (buffer-string)))
+            (should-not (buffer-modified-p))))
+      (earwig-tutorial--clean-up)
+      (when (get-file-buffer guide)
+        (kill-buffer (get-file-buffer guide))))))
+
+(ert-deftest earwig-test-command-verb-forms ()
+  "A command's verb heard in another form reads as the command."
+  (dolist (case '(("stopped dictation" earwig-say-stop-dictation)
+                  ("Stops dictating." earwig-say-stop-dictation)
+                  ("stopping the dictation" earwig-say-stop-dictation)
+                  ("stop dictated" earwig-say-stop-dictation)
+                  ("continued" earwig-say-continue)
+                  ("Continuing." earwig-say-continue)
+                  ("continued this sentence" earwig-say-continue-target)
+                  ("continued where I stopped" earwig-say-continue-left-off)
+                  ("continue where I left off" earwig-say-continue-left-off)
+                  ("scratched that" earwig-say-scratch-that)
+                  ("undid that" earwig-say-undo)
+                  ("redone" earwig-say-redo)
+                  ("kept going" earwig-say-continue)
+                  ("copied that" earwig-say-edit)
+                  ("selected last sentence" earwig-say-edit)
+                  ("deleted this line" earwig-say-edit)
+                  ("title cased the heading with open questions" earwig-say-edit)
+                  ("titlecased the heading with open questions" earwig-say-edit)
+                  ("Title-cased this line" earwig-say-edit)
+                  ("upper cased this line" earwig-say-edit)
+                  ("lowercased that" earwig-say-edit)
+                  ("re-do" earwig-say-redo)))
+    (should (eq (car (earwig-find-command (car case))) (cadr case)))))
+
+(ert-deftest earwig-test-command-verb-forms-chained ()
+  "After a chain word, a verb in another form is read in the command's form."
+  (should (equal (mapcar #'cadr (earwig-find-commands
+                                 "selected last sentence and then cuts that"))
+                 '(earwig-say-edit earwig-say-edit))))
+
+(ert-deftest earwig-test-command-verb-forms-only-if-needed ()
+  "A command that reads as said keeps its words, free text and all."
+  ;; "stopped" is the command's own word here
+  (should (equal (earwig-target-spec (nth 2 (earwig-find-command "select stopped")))
+                 '(words "stopped")))
+  (should (equal (nth 3 (earwig--reading "replace stopped with stop")) "replace stopped with stop"))
+  ;; Only a command's first word changes, not free text after it
+  (should (equal (earwig--command-base-forms "selected stopped") "select stopped"))
+  ;; Words that aren't a form of a command word stay
+  (should (equal (earwig--command-base-forms "hello there") "hello there"))
+  (should (null (earwig-find-command "stopped"))))
+
+(ert-deftest earwig-test-word-stems ()
+  (should (member "stop" (earwig--word-stems "stopped")))
+  (should (member "stop" (earwig--word-stems "stopping")))
+  (should (member "stop" (earwig--word-stems "stops")))
+  (should (member "continue" (earwig--word-stems "continued")))
+  (should (member "continue" (earwig--word-stems "continuing")))
+  (should (member "copy" (earwig--word-stems "copied")))
+  (should (member "cut" (earwig--word-stems "cutting")))
+  (should (member "search" (earwig--word-stems "searches")))
+  (should (member "close" (earwig--word-stems "closes")))
+  (should-not (earwig--word-stems "go")))
+
+(ert-deftest earwig-test-dictation-command ()
+  (dolist (said '("dictation" "Dictation." "start dictation"))
+    (should (equal (earwig-find-command said) '(earwig-say-dictation)))))
+
+(defun earwig-test-flashed ()
+  "Return the texts that flash in the current buffer, in order."
+  (sort (mapcar (lambda (overlay)
+                  (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay)))
+                (seq-filter (lambda (overlay) (eq (overlay-get overlay 'face) 'earwig-flash))
+                            (overlays-in (point-min) (point-max))))
+        #'string<))
+
+(ert-deftest earwig-test-flash-changes ()
+  "With `earwig-flash', what a command changed in place flashes."
+  (let ((earwig-flash t)
+        (inhibit-message t))
+    (earwig-test-buffer "- Sleeping bags\n- coffee\nThe small one has a fireplace.|" #'org-mode
+      (earwig-run-command "capitalize coffee")
+      (should (equal (earwig-test-flashed) '("Coffee")))
+      (remove-overlays)
+      (earwig-run-command "uppercase every item")
+      (should (equal (earwig-test-flashed) '("- COFFEE" "- SLEEPING BAGS")))
+      (remove-overlays)
+      (earwig-run-command "format bold fireplace")
+      (should (equal (earwig-test-flashed) '("*fireplace*")))
+      (remove-overlays)
+      (earwig-run-command "replace small with big")
+      (should (equal (earwig-test-flashed) '("big"))))
+    (earwig-test-buffer "We should stop for. Dinner on the way.|" #'text-mode
+      (earwig-run-command "join last sentence")
+      (should (equal (earwig-test-flashed) '(" dinner on the way."))))
+    (earwig-test-buffer "* TODO Book the cabin\nSome text.|" #'org-mode
+      (earwig-run-command "mark done")
+      (should (equal (earwig-test-flashed) '("* DONE Book the cabin")))))
+  (let ((earwig-flash nil)
+        (inhibit-message t))
+    (earwig-test-buffer "- coffee|" #'org-mode
+      (earwig-run-command "capitalize coffee")
+      (should-not (earwig-test-flashed)))))
+
+(ert-deftest earwig-test-case-unchanged-says-so ()
+  "A case verb that changes nothing says so, or it looks as if it didn't run."
+  (let ((messages nil))
+    (cl-letf (((symbol-function 'message)
+               (lambda (format &rest args)
+                 (when format (push (apply #'format-message format args) messages)))))
+      (earwig-test-buffer "- Sleeping bags|" #'org-mode
+        (earwig-run-command "capitalize sleeping")))
+    (should (member "\"Sleeping\" is capitalized already" messages))))
+
+(ert-deftest earwig-test-word-without-the ()
+  "\"word WORDS\" is those words, as \"the word WORDS\" is."
+  (should (equal (earwig-test-buffer "Is it here? Yes it is.|" #'text-mode
+                   (let ((inhibit-message t))
+                     (earwig-run-command "delete word it")))
+                 "Is it here? Yes is."))
+  (should (equal (earwig-target-spec (nth 2 (earwig-find-command "delete word next")))
+                 '(words "next"))))
 
 (provide 'earwig-test)
 ;;; earwig-test.el ends here

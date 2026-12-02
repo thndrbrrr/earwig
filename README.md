@@ -12,7 +12,7 @@ Earwig is made for writing structured text: notes, plans, drafts and documents, 
 
 Earwig runs on macOS and Linux.
 
-This README covers installing, setting up and using Earwig. The [manual](docs/manual.md) has the full reference.
+This README covers installing, setting up and using Earwig. The [tutorial](docs/tutorial.md) teaches it step by step, with exercises, and the [manual](docs/manual.md) has the full reference.
 
 > [!NOTE]
 > [Claude](https://claude.ai) wrote most of it, while I spent decades in software engineering learning what to make, what to keep, and what to throw away. ¯\\_(ツ)\_/¯
@@ -170,6 +170,8 @@ Alternatively, clone the repository, add its directory to your `load-path`, and 
 
 ## Usage
 
+New to Earwig? `M-x earwig-tutorial` takes you through it step by step, from your first dictated sentence to editing an outline without leaving dictation, with practice files to try each command on. You can also read [the tutorial](docs/tutorial.md) on its own.
+
 ### Hands-free
 
 With hands-free mode on (`earwig-listen-mode`), as the configuration above has it, say "Zelda" and a command, and it runs when you pause: "Zelda, go to top". "Zelda, continue" starts dictation where you are, and "Zelda, stop dictation" ends it. While you dictate, "Zelda" and a command, at any moment, gives the command, and you carry on dictating. The microphone stays open while Earwig is on; `M-x earwig-pincer-stop` closes it until `M-x earwig-pincer-start`. See [Hands-free mode](docs/manual.md#hands-free-mode) in the manual.
@@ -203,7 +205,7 @@ Push-to-talk is off until you turn it on with `(setopt earwig-push-to-talk t)`. 
 - **Dictation follows point:** click somewhere else, or say "Zelda, go before moonbase", and what you say next goes there.
 - **A voice command runs when you pause.** Recording stops after 1.5 seconds of silence once what you said is a complete command (`earwig-command-pause`), or after 3 seconds if it isn't one yet (`earwig-unfinished-command-pause`). Tap Cmd-f again to run it sooner. To stop commands only with the key, set `(setopt earwig-command-key-stops-at-pause nil)`.
 - **Several commands in a row:** "select last sentence format bold", or with "and then" between them. End with "never mind" or "cancel" and nothing runs.
-- **Undo:** each command, and each stretch of dictation, is one undo step. "scratch that" or "undo" takes back the last dictation; "undo" again goes further back, rather than redoing.
+- **Undo:** each command, and each stretch of dictation, is one undo step. "scratch that" takes back what you said since the last pause, "undo" the whole stretch since the last command; "undo" again goes further back, rather than redoing.
 
 The manual has the details: [how a command is recognized](docs/manual.md#how-a-command-is-recognized), [commands while dictating](docs/manual.md#commands-while-dictating), and [streaming](docs/manual.md#streaming-and-provisional-text).
 
@@ -338,7 +340,7 @@ All options are in `M-x customize-group RET earwig RET`. These are the ones most
 | `earwig-unfinished-command-pause`                              | 3                           | Seconds of silence that end a command that isn't complete yet        |
 | `earwig-command-key-stops-at-pause`                            | t                           | A command started with a key stops at the pause after it; nil to stop it with its key |
 | `earwig-provisional-command-display`                           | `buffer`                    | Show a command said while dictating in the buffer, or in the `echo-area` |
-| `earwig-flash`                                                 | t                           | Flash the text a command put in, moved or wrapped                    |
+| `earwig-flash`                                                 | t                           | Flash the text a command put in, moved, wrapped or changed           |
 | `earwig-dictation-structure`                                   | t                           | "new heading" and "new item" in dictation                            |
 | `earwig-corrections`                                           | nil                         | Your own "wrong => right" corrections                                |
 | `earwig-hold-*`                                                |                             | Push-to-talk timing, to fit your key repeat                          |

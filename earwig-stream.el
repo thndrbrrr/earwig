@@ -42,8 +42,9 @@
 ;; still goes where it was said, where its provisional text shows, and
 ;; what's said after goes to point.
 ;; A command given while dictating (`earwig-wake-word-commands'), or
-;; dictation moving on, ends the dictation so far: it's one undo step
-;; and what \"scratch that\" takes back.
+;; dictation moving on, ends the dictation so far: it's one undo step.
+;; \"scratch that\" takes back less, only the last segment: what was
+;; said since the last pause.
 ;;
 ;; A segment whose provisional text starts with a wake word is such a
 ;; command: once complete, it ends at `earwig-command-pause' and runs as
@@ -360,7 +361,6 @@ Not just until its process exits: Emacs may read the output of several
 finished requests at once, and run their callbacks in any order.")
 (defvar earwig--stream-timer nil "Timer measuring the new audio.")
 (defvar earwig--stream-target nil "Marker where the next segment goes; advances.")
-(defvar earwig--stream-start nil "Marker at the start of the dictation.")
 (defvar earwig--stream-join nil "Marker where the last segment was inserted.")
 (defvar earwig--stream-moves nil
   "Where point moved to, for segments spoken after it did.
@@ -445,7 +445,6 @@ must end this long before, so a pause inside the wake word isn't one.")
         earwig--stream-sent-from nil
         earwig--stream-curl nil
         earwig--stream-target (copy-marker (point) t)
-        earwig--stream-start (copy-marker (point))
         earwig--stream-join nil
         earwig--stream-moves nil
         earwig--stream-change-group nil
@@ -1672,12 +1671,11 @@ Dictation moving on ends the dictation so far."
 
 (defun earwig--stream-break ()
   "End the streaming dictation so far, if one is going on.
-It becomes one undo step, and the next segment starts the dictation
-\"scratch that\" takes back, at `earwig--stream-target'."
+It becomes one undo step, and the next segment starts anew at
+`earwig--stream-target', not joined to the one before."
   (when earwig--stream-dir
     (earwig--stream-accept-group)
-    (setq earwig--stream-start (copy-marker earwig--stream-target)
-          earwig--stream-join nil)))
+    (setq earwig--stream-join nil)))
 
 (defun earwig--stream-accept-group ()
   "Make the dictation so far one undo step."
@@ -1717,25 +1715,27 @@ unless point had moved.  Point follows the text."
            ((earwig--terminal-p buffer)
             (earwig--send-to-terminal text))
            ;; Headings and items, which may move on to another place
+           ;; Each segment is a dictation of its own for "scratch that":
+           ;; what was said since the last pause
            ((consp text)
             (pcase-let ((`(,start . ,end) (save-excursion (earwig-insert-parts text pos))))
-              (unless (= start pos)
-                (setq earwig--stream-start (copy-marker start)))
               (set-marker target end)
               (setq earwig--stream-join nil
                     earwig--last-dictation
-                    (list (copy-marker earwig--stream-start t) (copy-marker target)
-                          (buffer-substring-no-properties earwig--stream-start target)))))
+                    (list (copy-marker start t) (copy-marker target)
+                          (buffer-substring-no-properties start target)))))
            (t
-            (save-excursion
-              (goto-char pos)
-              (insert text))
-            (when earwig--stream-join
-              (earwig--stream-fix-join earwig--stream-join pos target))
-            (setq earwig--stream-join (copy-marker pos)
-                  earwig--last-dictation
-                  (list (copy-marker earwig--stream-start t) (copy-marker target)
-                        (buffer-substring-no-properties earwig--stream-start target)))))
+            (let ((start (copy-marker pos)))
+              (save-excursion
+                (goto-char pos)
+                (insert text))
+              (when earwig--stream-join
+                (earwig--stream-fix-join earwig--stream-join start target))
+              (setq earwig--stream-join (copy-marker start)
+                    earwig--last-dictation
+                    (list (copy-marker start t) (copy-marker target)
+                          (buffer-substring-no-properties start target)))
+              (set-marker start nil))))
           (when follow
             (goto-char (if back (1- target) target)))
           (dolist (window windows)

@@ -492,9 +492,9 @@ start over each time, and undo the undo before."
     earwig-say-go-to earwig-say-go-back earwig-say-paste earwig-say-new-line
     earwig-say-move earwig-say-copy-to earwig-say-swap earwig-say-duplicate earwig-say-rewrite
     earwig-say-put-around earwig-say-unwrap earwig-say-replace-pair earwig-say-new-at
-    earwig-say-go-into earwig-say-continue earwig-say-continue-target earwig-say-continue-beside
-    earwig-say-continue-left-off earwig-say-continue-at earwig-say-stop-dictation
-    earwig-say-open-link earwig-say-focus earwig-say-where
+    earwig-say-go-into earwig-say-continue earwig-say-dictation earwig-say-continue-target
+    earwig-say-continue-beside earwig-say-continue-left-off earwig-say-continue-at
+    earwig-say-stop-dictation earwig-say-open-link earwig-say-focus earwig-say-where
     earwig-say-join earwig-say-structure earwig-say-close earwig-say-goto-line
     earwig-say-top earwig-say-bottom earwig-say-goto-heading earwig-say-scroll
     earwig-say-other-window earwig-say-search earwig-say-run-command

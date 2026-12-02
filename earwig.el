@@ -60,6 +60,7 @@
 (require 'earwig-stream)
 (require 'earwig-hold)
 (require 'earwig-check)
+(require 'earwig-tutorial)
 
 (declare-function ghostel-send-string "ghostel" (string))
 (declare-function vterm-send-string "vterm" (string &optional paste-p))
@@ -998,7 +999,8 @@ See `earwig-log'."
   "Log the `earwig-corrections-commands' that change COMMAND, if any.
 And whether they were needed: they're used only if COMMAND doesn't read
 as said.  And those of `earwig-corrections-commands-learned' for one
-command, if it reads only with them."
+command, if it reads only with them, and a verb in another form, as
+\"stopped\", if it reads only in the form the command has."
   (let ((corrected (earwig-apply-corrections command t))
         (read (nth 3 (earwig--reading command))))
     (unless (string= corrected command)
@@ -1008,7 +1010,11 @@ command, if it reads only with them."
                        "are used, as it reads only with them"
                      "aren't needed, as it reads as said")))
     (when (and read (not (member read (list command corrected))))
-      (earwig--log "cleanup" "learned command corrections: %S → %S"
+      (earwig--log "cleanup" "%s: %S → %S"
+                   (if (member read (list (earwig--command-base-forms command)
+                                          (earwig--command-base-forms corrected)))
+                       "verb in the form of the command"
+                     "learned command corrections")
                    (earwig--command-text command) (earwig--command-text read)))))
 
 (defun earwig--process-text-1 (text target pos)

@@ -78,6 +78,7 @@
 (declare-function org-insert-heading-respect-content "org" (&optional invisible-ok))
 (declare-function org-insert-subheading "org" (arg))
 (declare-function org-insert-item "org-list" (&optional checkbox))
+(declare-function earwig--flash-change "earwig-edit" (beg end))
 (declare-function org-in-item-p "org-list" ())
 (declare-function org-indent-item "org-list" ())
 (declare-function markdown-code-block-at-pos "markdown-mode" (pos))
@@ -412,7 +413,8 @@ word loses its capital, unless it keeps it mid-sentence.  Stops at a
 blank line, a list item or a heading.  Point stays after the text."
   (let ((end (point-marker))
         (case-fold-search nil)
-        (done 0))
+        (done 0)
+        from)
     (save-excursion
       ;; Back into the last sentence, past its own end
       (skip-chars-backward " \t\n")
@@ -436,10 +438,13 @@ blank line, a list item or a heading.  Point stays after the text."
             (replace-match " " t t nil 2))
           (replace-match (if comma "," "") t t nil 1)
           (goto-char (match-beginning 0))
-          (setq done (1+ done)))))
+          (setq done (1+ done)
+                from (point)))))
     (goto-char end)
     (when (zerop done)
       (user-error "No sentence before it to join"))
+    ;; Where the sentences were joined, on to the end
+    (earwig--flash-change from end)
     (message "Joined %d sentences" (1+ done))))
 
 ;;;; Commands

@@ -1065,6 +1065,11 @@ What's said up to the command goes in, as when a dictation key stops it."
   :help "continue, keep going   (dictation starts, at point)"
   (earwig-cmd-continue))
 
+(earwig-defcommand earwig-say-dictation ((| "dictation" "start dictation"))
+  "Dictate at point: dictation starts, unless it's going on."
+  :help "dictation, start dictation   (dictation starts, at point, as \"continue\" does)"
+  (earwig-cmd-continue))
+
 (earwig-defcommand earwig-say-continue-target ((| (seq "continue" (? "at")) "add to")
                                                (target earwig--one-target))
   "Dictate at the end of TARGET's own text, as \"go into\" goes."
@@ -1084,7 +1089,7 @@ What's said up to the command goes in, as when a dictation key stops it."
   (earwig-cmd-continue-beside (intern where) target))
 
 (earwig-defcommand earwig-say-continue-left-off ("continue where" (| "i" "we")
-                                                 (| "left off" "stopped"))
+                                                 (| "left off" "stopped" "stop"))
   "Dictate where the last dictation ended."
   :help "continue where I left off"
   :go t
@@ -1096,7 +1101,8 @@ What's said up to the command goes in, as when a dictation key stops it."
   :go t
   (earwig-cmd-continue-at (if (equal where "top") 'top 'bottom)))
 
-(earwig-defcommand earwig-say-stop-dictation ("stop" (| "dictation" "dictating"))
+(earwig-defcommand earwig-say-stop-dictation ("stop" (? "the")
+                                              (| "dictation" "dictating" "dictations" "dictated"))
   "Stop dictating, once what's said up to here has gone in."
   :help "stop dictation | dictating   (while dictating: the rest goes in, and it ends)"
   (earwig-cmd-stop-dictation))

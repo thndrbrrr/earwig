@@ -77,7 +77,7 @@
 ;;   the next | following | previous | preceding WORDS
 ;;                               the nearest after or before point
 ;;   anything else               the nearest occurrence of those words
-;;   the word | the words WORDS
+;;   [the] word | the words WORDS
 ;;                               those words, even ones that mean
 ;;                               something else here: "the word this"
 ;;   WORDS in PART               words, A through B or the next WORDS,
@@ -273,8 +273,9 @@ KIND is `select', `before' or `after'; for \"next one\".")
   "Return (BEG . END) of the N UNITs (a string) before point.
 A word comes without the punctuation after it.  A sentence point is at
 the end of counts, also when point is just before its period; one point
-is inside doesn't, so it's those before it.  In evil's normal state the
-character under the cursor counts as before it."
+is inside doesn't, so it's those before it; nor does a paragraph point
+is inside, short of its end.  In evil's normal state the character under
+the cursor counts as before it."
   (cond
    ((equal unit "line")
     (cons (line-beginning-position (- 1 n)) (line-end-position 0)))
@@ -286,6 +287,7 @@ character under the cursor counts as before it."
     (save-excursion
       (when (and (earwig--evil-state-p 'normal 'visual) (not (eolp)))
         (forward-char))
+      (earwig--out-of-paragraph unit nil)
       (if (equal unit "word")
           (while (and (not (bobp)) (not (earwig--letter-p (char-before))))
             (backward-char))
@@ -296,15 +298,25 @@ character under the cursor counts as before it."
           ("paragraph" (backward-paragraph n) (skip-chars-forward " \t\n")))
         (if (equal unit "word") (earwig--unmarked (point) end) (cons (point) end)))))))
 
+(defun earwig--out-of-paragraph (unit after)
+  "For UNIT \"paragraph\", move out of the paragraph point is inside.
+To its start, or AFTER, to its end, so that the paragraphs before or
+after point don't start with part of it."
+  (when (equal unit "paragraph")
+    (let ((block (earwig--block-at (point) t)))
+      (when (and block (< (car block) (point) (cadr block)))
+        (goto-char (if after (cadr block) (car block)))))))
+
 (defun earwig--next-units (n unit)
   "Return (BEG . END) of the N UNITs (a string) after point.
-Not a sentence point is inside: those after it."
+Not a sentence or paragraph point is inside: those after it."
   (cond
    ((equal unit "line")
     (cons (line-beginning-position 2) (line-end-position (1+ n))))
    ((equal unit "sentence") (earwig--sentences-near n (point) t))
    (t
     (save-excursion
+      (earwig--out-of-paragraph unit t)
       (if (equal unit "word")
           (while (and (not (eobp)) (not (earwig--letter-p (char-after))))
             (forward-char))
@@ -368,8 +380,10 @@ one POS is at the start of.  Fewer if there aren't N; signals a
 ;; `earwig--put'.
 
 (defcustom earwig-flash t
-  "Non-nil to flash the text a command put in, moved or wrapped.
-So you see where it went.  \"where is TARGET\" flashes either way."
+  "Non-nil to flash the text a command put in, moved, wrapped or changed.
+So you see where it went, or what changed: a word capitalized, text
+formatted, a replacement, sentences joined, an Org heading marked done.
+\"where is TARGET\" flashes either way."
   :type 'boolean
   :group 'earwig)
 
@@ -394,6 +408,11 @@ was then: once that's something else, a dictation came after.")
       (overlay-put overlay 'face 'earwig-flash)
       (overlay-put overlay 'priority 100)
       (run-at-time earwig-flash-duration nil #'delete-overlay overlay))))
+
+(defun earwig--flash-change (beg end)
+  "Flash BEG to END, text a command changed, if `earwig-flash' is non-nil."
+  (when earwig-flash
+    (earwig--flash beg end)))
 
 (defun earwig--put (beg end)
   "Remember BEG to END as the text a command just put in, for \"that\"."
@@ -1854,6 +1873,19 @@ or another comma (see `earwig--tidy-punctuation')."
       (evil-exit-visual-state)
     (deactivate-mark)))
 
+(defconst earwig--case-verbs
+  '((capitalize . "capitalized") (upcase . "upper case") (downcase . "lower case")
+    (title-case . "in title case"))
+  "The verbs that change case, as (VERB . DONE): DONE says the text is so.")
+
+(defun earwig--change-case (verb beg end)
+  "Do VERB, one of `earwig--case-verbs', to the text from BEG to END."
+  (pcase verb
+    ('capitalize (upcase-initials-region beg end))
+    ('upcase (upcase-region beg end))
+    ('downcase (downcase-region beg end))
+    ('title-case (earwig--title-case-region beg end))))
+
 (defun earwig--apply-verb (verb beg end &optional line-p)
   "Do VERB to the text from BEG to END.
 LINE-P means whole lines, whose newline goes too when deleted or cut."
@@ -1862,6 +1894,15 @@ LINE-P means whole lines, whose newline goes too when deleted or cut."
     (undo-boundary))
   (when (and line-p (memq verb '(delete cut copy)) (< end (point-max)))
     (setq end (1+ end)))
+  (when-let* ((done (alist-get verb earwig--case-verbs)))
+    (let ((before (buffer-substring-no-properties beg end))
+          (end (copy-marker end t)))
+      (earwig--change-case verb beg end)
+      (earwig--flash-change beg end)
+      ;; Say so, or it looks as if nothing ran
+      (when (equal before (buffer-substring-no-properties beg end))
+        (message "\"%s\" is %s already" (truncate-string-to-width before 50 nil nil t) done))
+      (set-marker end nil)))
   (pcase verb
     ('select (earwig--select beg end))
     ('copy (kill-ring-save beg end)
@@ -1875,11 +1916,7 @@ LINE-P means whole lines, whose newline goes too when deleted or cut."
     ('cut (let ((text (buffer-substring-no-properties beg end)))
             (kill-region beg end)
             (when line-p (earwig--kill-lines))
-            (unless line-p (earwig--tidy-gap beg text))))
-    ('capitalize (upcase-initials-region beg end))
-    ('upcase (upcase-region beg end))
-    ('downcase (downcase-region beg end))
-    ('title-case (earwig--title-case-region beg end)))
+            (unless line-p (earwig--tidy-gap beg text)))))
   (unless (eq verb 'select)
     (earwig--done-with-region)))
 
@@ -2170,10 +2207,11 @@ between them."
         ((or 'delete 'cut) (let ((text (buffer-substring-no-properties beg end)))
                              (delete-region beg end)
                              (unless line-p (earwig--tidy-gap beg text))))
-        ('capitalize (upcase-initials-region beg end))
-        ('upcase (upcase-region beg end))
-        ('downcase (downcase-region beg end))
-        ('title-case (earwig--title-case-region beg end)))))
+        ((guard (assq verb earwig--case-verbs))
+         (let ((end (copy-marker end t)))
+           (earwig--change-case verb beg end)
+           (earwig--flash-change beg end)
+           (set-marker end nil))))))
   (earwig--done-with-region))
 
 (defun earwig-cmd-edit (verb target)
@@ -2202,10 +2240,17 @@ Nil is the region.  See the commentary of earwig-edit.el."
   "Format TARGET in STYLE, a symbol of `earwig--format-styles', or take it off.
 `plain' takes all markup off.  See the commentary of earwig-edit.el."
   (let* ((ranges (earwig--ranges target))
+         ;; The text with its markup, which goes in at both ends
+         (marks (mapcar (pcase-lambda (`(,beg ,end)) (cons (copy-marker beg) (copy-marker end t)))
+                        ranges))
          (done (earwig--one-undo-step
                  (car (last (mapcar (pcase-lambda (`(,beg ,end)) (earwig--format style beg end))
                                     (reverse ranges)))))))
     (earwig--done-with-region)
+    (pcase-dolist (`(,beg . ,end) marks)
+      (earwig--flash-change beg end)
+      (set-marker beg nil)
+      (set-marker end nil))
     (message "%s%s" done (if (cdr ranges) (format ", %d places" (length ranges)) ""))))
 
 (defun earwig--go (kind beg end)
@@ -2282,6 +2327,7 @@ Returns the number replaced."
         (replace-match (earwig--replacement-case (match-beginning 0) (match-string 0)
                                                    replacement)
                        t t)
+        (earwig--flash-change (match-beginning 0) (match-end 0))
         (cl-incf count)))
     count))
 
@@ -2370,6 +2416,7 @@ region when there is one.  OLD can be any target, see
                   (goto-char beg)
                   (delete-region beg end)
                   (insert (earwig--replacement-case (point) text new))
+                  (earwig--flash-change beg (point))
                   1))
                ('ranges
                 (earwig--one-undo-step
@@ -2384,6 +2431,7 @@ region when there is one.  OLD can be any target, see
                                 (goto-char rbeg)
                                 (delete-region rbeg rend)
                                 (insert (earwig--replacement-case (point) text new))
+                                (earwig--flash-change rbeg (point))
                                 ;; Punctuation that ends it stays, as a sentence's
                                 (when (and (string-match "[.?!]+\\'" text)
                                            (not (string-match-p "[.?!]\\'" new)))
@@ -2515,7 +2563,7 @@ line put in, after its indentation, as with evil's paste."
     ("everything under PART"           "its text and subheadings")
     ("the subheadings [of PART]"       "")
     ("the parent heading | headline"   "")
-    ("the word | the words WORDS"     "those words, even \"this\" or \"next\"")
+    ("[the] word | the words WORDS"   "those words, even \"this\" or \"next\"")
     (""                                "UNIT: word, sentence, paragraph, line,")
     (""                                "heading, section, item, checkbox, link"))
   "What \"what can I say\" shows for TARGET, as (SPOKEN EXPLANATION).")

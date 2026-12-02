@@ -9,11 +9,18 @@
 
 ### New
 
+- **A tutorial:** `M-x earwig-tutorial` teaches Earwig step by step, from your first dictated sentence to restructuring an outline without leaving dictation. It opens a frame of its own (`earwig-tutorial-frame-parameters`) with the guide, [docs/tutorial.md](docs/tutorial.md), beside an empty Org buffer to dictate into, and opens fresh copies of an Org and a Markdown file to practise the commands on, the Org one shown in full; running it again starts over. `M-x earwig-tutorial-reset` starts the buffer you're in over.
 - **Targets from the cursor:** "here" (or "the cursor") is the word the cursor is in, or where it is, for spans as "delete from here to however". "back to TARGET" goes from the cursor back to TARGET, "until / up to TARGET" on to it, both with it: "rewrite back to middle", "delete until the end of the paragraph". "the rest of PART" goes to its end: "rewrite the rest of the sentence", "delete rest of line".
+- **"dictation"** (or "start dictation") starts dictation at the cursor, as "continue" does: "Zelda, dictation".
+- **A command's verb heard in another form** reads as the command: "stopped dictation", "continued", "scratched that", "undid that", "selected last sentence", and "title cased", "titlecased" or "title-cased" for "title case". Speech recognition often hears these, and they read as no command. Only the first word of each command is read so, and only when what was said reads as no command as it is. "stop the dictation" and "continue where I stop" work too.
+- **Text a command changes flashes** (`earwig-flash`), as what it put in or moved did: a word capitalized, upper-cased or lower-cased, text formatted, each replacement, sentences joined, an Org heading marked done or scheduled. A case verb that changes nothing says so: "\"Sleeping\" is capitalized already".
+- **"word WORDS"**, without "the", is those words too: "delete word it" deletes the word `it`, where "delete it" deletes what went in last.
 - **"rewrite" keeps the period** of a sentence it rewrites from the middle to its end, so what you dictate goes before it, as for "continue this sentence". "delete" takes it.
 
 ### Fixed
 
+- **"scratch that" takes back only what you said since the last pause,** as the tutorial says. While dictating it took back everything since the last command or move: after "We leave on Friday. *(pause)* Maybe Saturday.", both sentences. "undo" still takes back the whole stretch.
+- **"next paragraph" and "last paragraph" from inside a paragraph** are the paragraphs after and before it, as for sentences. They were the rest of the paragraph after the cursor, and the part before it.
 - **"move TARGET to end of paragraph"**, without "the", no longer looks for the words "end of paragraph"; nor "to start of" or "to beginning of". "continue at end" works too.
 - **A click while you say a command** no longer moves it: the command runs where you started it, and dictation goes on where the command leaves point. A click while the command is said doesn't cut it, with or without dictation, and a click into another window doesn't take it there.
 - **"No voice command for …" and "Voice command dropped"** show only the first words of what was heard (`earwig-message-command-words`, 8), then how many more there were, as "[14 more words not shown]": dictation taken for a command after a wake word heard by mistake no longer ends up in *Messages*. "fix command" still has all of it.

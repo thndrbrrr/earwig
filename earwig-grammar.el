@@ -448,7 +448,7 @@ scope of the one before."
   :contributes-to earwig-target
   (earwig--target-make (list 'words words)))
 
-(phony-defun earwig-target-literal ((| "the word" "the words")
+(phony-defun earwig-target-literal ((| "the word" "the words" "word")
                                     (words earwig-words))
   "The nearest place WORDS are, even words that mean something else in a
 target, like \"this\" or \"next\": \"wrap the word this in quotes\"."
@@ -825,6 +825,121 @@ TABLE and BEST are from `earwig--candidates' and `earwig--plan'."
           (setq pos (earwig--candidate-end next))))
       (nreverse path))))
 
+;;;; A command's verb, said in another form
+
+;; Speech recognition often hears a command's verb in another form:
+;; "stopped dictation", "continued", "scratched that".  A command that
+;; doesn't read as said is read again with its first word in the form
+;; the command has, and so is each one after `earwig-chain-words'.
+
+(defconst earwig--irregular-command-words
+  '(("undid" . "undo") ("undone" . "undo") ("redid" . "redo") ("redone" . "redo")
+    ("chose" . "choose") ("chosen" . "choose") ("rewrote" . "rewrite")
+    ("rewritten" . "rewrite") ("went" . "go") ("gone" . "go") ("kept" . "keep"))
+  "Forms of command words that `earwig--word-stems' doesn't find, as (FORM . WORD).")
+
+(defvar earwig--command-words nil
+  "(GRAMMAR . WORDS): `earwig--command-words' for GRAMMAR.
+It's made again for a new grammar.")
+
+(defun earwig--command-words ()
+  "Return a hash table of the words the voice commands are said with.
+Lowercased, each to itself; and phrases of several words, as \"title
+case\", each to itself, and as one word, \"titlecase\", to the phrase."
+  (let ((grammar (earwig--grammar)))
+    (unless (eq (car earwig--command-words) grammar)
+      (let ((words (make-hash-table :test #'equal))
+            phrases)
+        (dolist (rule (earwig--phony-interactive-rules grammar))
+          (dolist (phrase (earwig--phony-rule-phrases rule grammar))
+            (let ((said (split-string (downcase phrase))))
+              (when (cdr said)
+                (push (string-join said " ") phrases))
+              (dolist (word said)
+                (puthash word word words)))))
+        ;; A word of its own wins over a phrase run together
+        (dolist (phrase phrases)
+          (puthash phrase phrase words)
+          (let ((joined (string-replace " " "" phrase)))
+            (unless (gethash joined words)
+              (puthash joined phrase words))))
+        (setq earwig--command-words (cons grammar words))))
+    (cdr earwig--command-words)))
+
+(defun earwig--word-stems (word)
+  "Return the words WORD, lowercase, may be a form of, by its ending.
+As \"stop\" for \"stopped\", \"stops\" and \"stopping\", or \"copy\" for
+\"copied\"; most likely first."
+  (let (stems)
+    (pcase-dolist (`(,suffix . ,endings) '(("ied" "y") ("ies" "y") ("ing" "" "e")
+                                           ("ed" "" "e") ("es" "") ("s" "")))
+      (when (and (string-suffix-p suffix word)
+                 (> (length word) (1+ (length suffix))))
+        (let* ((stem (substring word 0 (- (length suffix))))
+               (n (length stem)))
+          (dolist (ending endings)
+            (push (concat stem ending) stems))
+          ;; A doubled consonant: "stopped", "cutting"
+          (when (and (member suffix '("ed" "ing"))
+                     (>= n 3)
+                     (eq (aref stem (1- n)) (aref stem (- n 2)))
+                     (not (memq (aref stem (1- n)) '(?a ?e ?i ?o ?u ?l ?s))))
+            (push (substring stem 0 -1) stems)))))
+    (delete-dups (nreverse stems))))
+
+(defun earwig--word-base-form (word words)
+  "Return the command word or phrase WORD is another form of, or nil.
+As \"stop\" for \"stopped\", or \"title case\" for \"titlecased\" and
+\"title-cased\".  WORDS is `earwig--command-words'."
+  (let* ((said (downcase word))
+         (word (string-replace "-" "" said)))
+    (or (cdr (assoc word earwig--irregular-command-words))
+        (seq-some (lambda (form)
+                    (let ((base (gethash form words)))
+                      (and base (not (equal base said)) base)))
+                  (cons word (earwig--word-stems word))))))
+
+(defun earwig--phrase-base-form (first second words)
+  "Return the command phrase the words FIRST and SECOND are a form of, or nil.
+As \"title case\" for \"title cased\": SECOND in another form.  WORDS
+is `earwig--command-words'."
+  (let ((first (downcase first)))
+    (seq-some (lambda (form)
+                (let ((phrase (concat first " " form)))
+                  (and (gethash phrase words) phrase)))
+              (earwig--word-stems (downcase second)))))
+
+(defun earwig--command-base-forms (text)
+  "Return TEXT with the verbs of its commands in the form the commands have.
+That's its first word, and each after one of `earwig-chain-words', if
+it's another form of a word of a command: \"stopped dictation\" is
+\"stop dictation\".  Or the first two words, if they're another form of
+a phrase of one: \"title cased\" and \"titlecased\" are \"title case\"."
+  (let* ((tokens (earwig--tokens text))
+         (starts (cons 0 (mapcar (pcase-lambda (`(,pos . ,length)) (+ pos length))
+                                 (earwig--chain-starts tokens))))
+         (words (and tokens (earwig--command-words))))
+    (dolist (pos (sort (delete-dups starts) #'>) text)
+      (when-let* ((token (nth pos tokens)))
+        (let* ((next (nth (1+ pos) tokens))
+               (base (earwig--word-base-form (car token) words))
+               (phrase (and (not base) next
+                            (earwig--phrase-base-form (car token) (car next) words)))
+               (last (if phrase next token)))
+          (when (or base phrase)
+            (setq text (concat (substring text 0 (nth 1 token))
+                               (or base phrase)
+                               (substring text (+ (nth 1 last) (length (car last))))))))))))
+
+(defun earwig--with-base-forms (readings)
+  "Return READINGS, as `earwig-command-readings' gives them, and then each
+with `earwig--command-base-forms', where that changes it."
+  (seq-uniq (append readings
+                    (mapcar (pcase-lambda (`(,text . ,rules))
+                              (cons (earwig--command-base-forms text) rules))
+                            readings))
+            (lambda (a b) (equal (car a) (car b)))))
+
 ;;;; Finding and running commands
 
 (defun earwig--command-text (text)
@@ -836,8 +951,9 @@ Dots inside words, as in \"init.el\", stay."
   "Return (TOKENS TABLE BEST READ) for the voice commands TEXT, or nil.
 Nil if it doesn't read.  TEXT is read as said, then with
 `earwig-corrections-commands' applied, then with the learned ones,
-see `earwig-command-readings'; READ is the one that reads.  STATIC is
-for `earwig--plan'."
+see `earwig-command-readings', and then each of those with the verbs
+in the form the commands have, see `earwig--command-base-forms'; READ
+is the one that reads.  STATIC is for `earwig--plan'."
   (earwig--sync-chain-words)
   (let ((grammar (earwig--grammar)))
     (cl-some (pcase-lambda (`(,text . ,rules))
@@ -850,7 +966,7 @@ for `earwig--plan'."
                           (cl-subsetp rules (mapcar #'earwig--candidate-rule
                                                     (earwig--path table best 0))))
                       (list tokens table best text))))
-             (earwig-command-readings text))))
+             (earwig--with-base-forms (earwig-command-readings text)))))
 
 (defun earwig--raw (text tokens candidate)
   "Return the part of TEXT, read as TOKENS, that CANDIDATE was read from."

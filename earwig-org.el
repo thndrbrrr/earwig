@@ -46,6 +46,22 @@
 (declare-function org-agenda-todo "org-agenda" (&optional arg))
 (declare-function org-agenda-schedule "org-agenda" (arg &optional time))
 (declare-function org-agenda "org-agenda" (&optional arg keys restriction))
+(declare-function org-back-to-heading "org" (&optional invisible-ok))
+(declare-function earwig--flash-change "earwig-edit" (beg end))
+
+(defvar org-scheduled-regexp)
+
+(defun earwig--org-flash-entry (&optional scheduled)
+  "Flash the heading of the Org entry at point, or with SCHEDULED its date.
+Not in the agenda, which shows the change itself."
+  (when (derived-mode-p 'org-mode)
+    (save-excursion
+      (org-back-to-heading t)
+      (if (and scheduled
+               (re-search-forward org-scheduled-regexp
+                                  (save-excursion (forward-line 2) (point)) t))
+          (earwig--flash-change (match-beginning 0) (line-end-position))
+        (earwig--flash-change (point) (line-end-position))))))
 
 (defconst earwig--weekdays
   '("monday" "tuesday" "wednesday" "thursday" "friday" "saturday" "sunday")
@@ -78,17 +94,20 @@ See the rule `earwig-when'; \"someday\" or no WHEN is nil."
   (let ((date (format-time-string "%Y-%m-%d" (earwig-spoken-time when))))
     (if (derived-mode-p 'org-agenda-mode)
         (org-agenda-schedule nil date)
-      (org-schedule nil date))))
+      (org-schedule nil date)
+      (earwig--org-flash-entry t))))
 
 (defun earwig-cmd-mark-done ()
   "Mark the Org entry at point, or the agenda item, as done."
   (if (derived-mode-p 'org-agenda-mode)
       (org-agenda-todo 'done)
-    (org-todo 'done)))
+    (org-todo 'done)
+    (earwig--org-flash-entry)))
 
 (defun earwig-cmd-toggle-todo ()
   "Cycle the TODO state of the Org entry at point, or the agenda item."
-  (call-interactively (if (derived-mode-p 'org-agenda-mode) #'org-agenda-todo #'org-todo)))
+  (call-interactively (if (derived-mode-p 'org-agenda-mode) #'org-agenda-todo #'org-todo))
+  (earwig--org-flash-entry))
 
 (earwig-defcommand earwig-say-schedule ("schedule" (? (| "it" "this")) (? "for") (when earwig-when))
   "Schedule the Org entry at point, or the agenda item, for WHEN."
