@@ -31,8 +31,9 @@
 ;; While a list is open, these voice commands choose from it:
 ;;
 ;;   choose | number N [and N]...   choose N; with several, mark them
-;;   choose all                     mark all
-;;   clear selection | choices      unmark all
+;;   check | uncheck | toggle N...  mark, unmark or toggle them
+;;   choose | check all             mark all
+;;   uncheck all | clear choices    unmark all
 ;;   done | done choosing           take the marked ones
 ;;   close choices                  close it, choosing nothing
 ;;
@@ -134,7 +135,7 @@ replaces the last."
                         "\n"))
     (insert (propertize
              (if multiple
-                 "Say \"choose N\" to mark, \"choose all\", \"clear selection\", \
+                 "Say \"check N\" or \"uncheck N\", \"check all\" or \"uncheck all\", \
 then \"done\"; \"close choices\" closes."
                "Say \"choose N\" or \"number N\"; \"close choices\" closes.")
              'face 'earwig-choose-hint))
@@ -167,10 +168,11 @@ then \"done\"; \"close choices\" closes."
 
 ;;;; Choosing
 
-(defun earwig-choose-numbers (numbers)
+(defun earwig-choose-numbers (numbers &optional how)
   "Choose the items NUMBERS, a list, of the open list; they count from 1.
 With one to choose, choose the one item; with several, mark them, or
-unmark those marked already."
+unmark those marked already.  HOW `mark' only marks them, `unmark' only
+unmarks them, where several can be chosen."
   (let* ((choice (earwig--choose-current))
          (count (length (earwig--choice-items choice))))
     (dolist (n numbers)
@@ -179,10 +181,13 @@ unmark those marked already."
     (cond
      ((earwig--choice-multiple choice)
       (dolist (n numbers)
-        (setf (earwig--choice-marked choice)
-              (if (memq n (earwig--choice-marked choice))
-                  (delq n (earwig--choice-marked choice))
-                (cons n (earwig--choice-marked choice)))))
+        (let ((marked (memq n (earwig--choice-marked choice))))
+          (setf (earwig--choice-marked choice)
+                (if (if how (eq how 'unmark) marked)
+                    (delq n (earwig--choice-marked choice))
+                  (if marked
+                      (earwig--choice-marked choice)
+                    (cons n (earwig--choice-marked choice)))))))
       (earwig--choose-update))
      ((cdr numbers)
       (user-error "Choose one of them"))
@@ -379,16 +384,23 @@ Signal a `user-error' if a word isn't a number."
   :check (earwig-choose-open-p)
   (earwig-choose-numbers numbers))
 
-(earwig-defcommand earwig-say-choose-all "choose all"
+(earwig-defcommand earwig-say-choose-mark
+    ((how (| "check" "uncheck" "toggle")) (numbers earwig--choice-numbers))
+  "Mark, unmark or toggle (HOW) the items NUMBERS of the open list."
+  :help "check | uncheck | toggle N [and N]...   (from a list to mark several in)"
+  :check (earwig-choose-open-p t)
+  (earwig-choose-numbers numbers (pcase how ("check" 'mark) ("uncheck" 'unmark))))
+
+(earwig-defcommand earwig-say-choose-all ((| "choose" "check") "all")
   "Mark all the items of the open list."
-  :help "choose all   (from a list to mark several in)"
+  :help "choose | check all   (from a list to mark several in)"
   :check (earwig-choose-open-p t)
   (earwig-choose-all))
 
 (earwig-defcommand earwig-say-choose-clear
-    ((| (seq "clear" (? "the") (| "selection" "choices")) "choose none"))
+    ((| "uncheck all" (seq "clear" (? "the") "choices") "choose none"))
   "Unmark all the items of the open list."
-  :help "clear selection | choices   (from a list: unmark all)"
+  :help "uncheck all | clear choices   (from a list: unmark all)"
   :check (earwig-choose-open-p t)
   (earwig-choose-clear))
 
@@ -405,7 +417,7 @@ Signal a `user-error' if a word isn't a number."
   (earwig--choose-current)
   (earwig-choose-close))
 
-(dolist (rule '(earwig-say-choose earwig-say-choose-all earwig-say-choose-clear
+(dolist (rule '(earwig-say-choose earwig-say-choose-mark earwig-say-choose-all earwig-say-choose-clear
                 earwig-say-choose-done earwig-say-choose-close))
   (put rule 'earwig-fix-skip t))
 

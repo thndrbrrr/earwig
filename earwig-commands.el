@@ -62,6 +62,8 @@
 (declare-function consult-line "consult" (&optional initial start))
 (declare-function consult-org-heading "consult-org" (&optional match scope))
 (declare-function earwig--mode-keys "earwig" (mode))
+(defvar earwig--stream-dir)
+(defvar earwig--stream-target)
 
 (defcustom earwig-wake-words '("zelda")
   "Wake words: words that give a command, as they're transcribed.
@@ -84,10 +86,11 @@ and keep dictating, where point is then.  With `earwig-streaming' this
 works at every pause (see `earwig-dictation-pause'), otherwise only at
 the start of a recording; in hands-free mode (`earwig-listen-mode'),
 with Pincer recording (`earwig-recorder'), at any moment, without a
-pause first.  The wake words are `earwig-wake-words'.  If no command matches,
-what was said is inserted as dictation, unless Pincer heard the wake
-word.  Recordings made with a command key are commands either way; nil
-makes a dictation key only ever dictate."
+pause first.  The wake words are `earwig-wake-words'.  A wake word in
+dictation is never dictated, nor what's said after it: if that isn't a
+command, Earwig says so.  Recordings made with a command key are
+commands either way; nil makes a dictation key only ever dictate, the
+wake words too."
   :type 'boolean
   :group 'earwig)
 
@@ -136,14 +139,39 @@ A wake word of several words may have punctuation between them."
   "Return (BEFORE . AFTER), TEXT around the first wake word in it, or nil.
 AFTER is from after the wake word and the punctuation and space after
 it; BEFORE is up to it, trimmed.  A wake word of several words may have
-any punctuation between them.  See `earwig-wake-words'."
+any punctuation between them.  One after `earwig-literal-word' is
+dictated, so it doesn't count.  See `earwig-wake-words'."
+  (let ((case-fold-search t)
+        (regexp (concat (earwig--wake-word-regexp "[[:punct:][:space:]]+")
+                        "[[:punct:]]*[[:space:]]*"))
+        (from 0)
+        split)
+    (while (and earwig-wake-words (not split) (string-match regexp text from))
+      (let ((beg (match-beginning 0)) (end (match-end 0)))
+        (if (earwig--literal-before-p text beg)
+            (setq from end)
+          (setq split (cons (string-trim (substring text 0 beg)) (substring text end))))))
+    split))
+
+(defun earwig--literal-before-p (text pos)
+  "Non-nil if `earwig-literal-word' is right before POS in TEXT."
   (let ((case-fold-search t))
-    (when (and earwig-wake-words
-               (string-match (concat (earwig--wake-word-regexp "[[:punct:][:space:]]+")
-                                     "[[:punct:]]*[[:space:]]*")
-                             text))
-      (cons (string-trim (substring text 0 (match-beginning 0)))
-            (substring text (match-end 0))))))
+    (string-match-p (concat "\\<" (regexp-quote earwig-literal-word) "[,.]?[ \t]+\\'")
+                    (substring text 0 pos))))
+
+(defun earwig--literal-wake-word-regexp ()
+  "Return a regexp for a wake word after `earwig-literal-word'.
+Group 1 is the wake word."
+  (concat "\\<" (regexp-quote earwig-literal-word) "[,.]?[ \t]+\\("
+          (earwig--wake-word-regexp "[,.!]?[ \t]+") "\\)"))
+
+(defun earwig--drop-literal-word (text)
+  "Return TEXT without `earwig-literal-word' before the wake words in it.
+\"literal Zelda\" dictates \"Zelda\"."
+  (if earwig-wake-words
+      (let ((case-fold-search t))
+        (replace-regexp-in-string (earwig--literal-wake-word-regexp) "\\1" text t))
+    text))
 
 (defun earwig--strip-cancel-word (text)
   "Return (BEFORE . WORD) if TEXT ends with one of `earwig-cancel-words'.
@@ -356,6 +384,19 @@ read the next."
     (setq earwig--last-dictation nil)
     (message "Scratched \"%s\"" (string-trim text))))
 
+(defun earwig-cmd-revert ()
+  "Revert the buffer, from its file, or as `revert-buffer' does in Dired.
+With unsaved changes, Emacs asks first, in the minibuffer, as
+`revert-buffer' does.  Not while dictating into it, as what's said
+would go into text that's replaced."
+  (when (and (bound-and-true-p earwig--stream-dir)
+             (markerp earwig--stream-target)
+             (eq (marker-buffer earwig--stream-target) (current-buffer)))
+    (user-error "Dictating here: stop dictation before reverting"))
+  (when (and (revert-buffer t (not (and buffer-file-name (buffer-modified-p))))
+             buffer-file-name)
+    (message "Reverted %s" (buffer-name))))
+
 (defun earwig-cmd-goto-line (line)
   "Go to line LINE, a number."
   (push-mark)
@@ -402,6 +443,12 @@ With `consult-line' if it's installed, else with isearch."
   "Save the buffer."
   :help "save [file | buffer]"
   (call-interactively #'save-buffer))
+
+(earwig-defcommand earwig-say-revert ((| "revert" "reload")
+                                      (? (? (| "the" "this")) (| "buffer" "file")))
+  "Revert the buffer, asking first if it has unsaved changes."
+  :help "revert | reload [buffer | file]   (asks first if there are unsaved changes)"
+  (earwig-cmd-revert))
 
 (earwig-defcommand earwig-say-undo ("undo" (? "that"))
   "Undo, further back each time: never a redo, as `undo' said again is.
@@ -488,19 +535,20 @@ start over each time, and undo the undo before."
 
 (defconst earwig--help-order
   '(earwig-say-save earwig-say-undo earwig-say-redo earwig-say-scratch-that earwig-say-comment
-    earwig-say-edit earwig-say-format earwig-say-replace earwig-say-next-match earwig-say-go
-    earwig-say-go-to earwig-say-go-back earwig-say-paste earwig-say-new-line
+    earwig-say-edit earwig-say-deselect earwig-say-checkbox earwig-say-format earwig-say-replace earwig-say-next-match
+    earwig-say-go earwig-say-go-to earwig-say-go-back earwig-say-paste earwig-say-new-line
     earwig-say-move earwig-say-copy-to earwig-say-swap earwig-say-duplicate earwig-say-rewrite
     earwig-say-put-around earwig-say-unwrap earwig-say-replace-pair earwig-say-new-at
     earwig-say-go-into earwig-say-continue earwig-say-dictation earwig-say-continue-target
     earwig-say-continue-beside earwig-say-continue-left-off earwig-say-continue-at
     earwig-say-stop-dictation earwig-say-open-link earwig-say-focus earwig-say-where
-    earwig-say-join earwig-say-structure earwig-say-close earwig-say-goto-line
+    earwig-say-join earwig-say-structure earwig-say-close earwig-say-revert earwig-say-goto-line
     earwig-say-top earwig-say-bottom earwig-say-goto-heading earwig-say-scroll
     earwig-say-other-window earwig-say-search earwig-say-run-command
     earwig-say-schedule earwig-say-mark-done earwig-say-toggle-todo earwig-say-agenda
     earwig-say-switch-buffer earwig-say-fix-command earwig-say-fix-command-as
-    earwig-say-choose earwig-say-choose-all earwig-say-choose-clear earwig-say-choose-done
+    earwig-say-choose earwig-say-choose-mark earwig-say-choose-all earwig-say-choose-clear
+    earwig-say-choose-done
     earwig-say-choose-close earwig-say-help)
   "Earwig's commands in the order \"what can I say\" lists them; others follow.")
 

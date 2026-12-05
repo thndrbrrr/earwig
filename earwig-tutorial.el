@@ -24,8 +24,9 @@
 ;;; Commentary:
 
 ;; `earwig-tutorial' sets up the tutorial, docs/tutorial.md, in a frame
-;; of its own: the guide, read-only, in the left window, and an empty
-;; notes.org on the right to dictate into.  It also visits fresh copies of the practice files,
+;; of its own: the guide, read-only, in the left window, and notes.org
+;; on the right to dictate into, empty but for a comment on what it's
+;; for.  It also visits fresh copies of the practice files,
 ;; docs/tutorial/practice.org and practice.md, which the lessons switch
 ;; to by voice.  The copies are in a new temporary directory, so nothing
 ;; done to them matters; running it again starts over with new ones and
@@ -42,7 +43,8 @@
 
 (defconst earwig-tutorial-files '("notes.org" "practice.org" "practice.md")
   "The files the tutorial dictates into, the first shown beside the guide.
-Those in tutorial/ are copied; one that isn't there starts empty.")
+Those in tutorial/ are copied; one that isn't there starts empty.  The
+first starts with point at its end, below the comment it starts with.")
 
 (defcustom earwig-tutorial-frame-parameters
   '((name . "Earwig tutorial") (width . 170) (height . 50))
@@ -84,11 +86,17 @@ Wide enough for the guide and the buffer beside it."
       (write-region "" nil file nil 'silent))
     file))
 
+(defun earwig-tutorial--start (name)
+  "Set up the current buffer, the tutorial's copy of NAME, as at the start."
+  ;; The practice text has one space after a sentence
+  (setq-local sentence-end-double-space nil)
+  (when (equal name (car earwig-tutorial-files))
+    (goto-char (point-max))))
+
 (defun earwig-tutorial--visit (name)
   "Visit the tutorial's copy of NAME, made fresh, and return its buffer."
   (with-current-buffer (find-file-noselect (earwig-tutorial--copy name))
-    ;; The practice text has one space after a sentence
-    (setq-local sentence-end-double-space nil)
+    (earwig-tutorial--start name)
     (push (current-buffer) earwig-tutorial--buffers)
     (current-buffer)))
 
@@ -96,15 +104,16 @@ Wide enough for the guide and the buffer beside it."
 (defun earwig-tutorial-reset ()
   "Start the tutorial's buffer that's current over, as it was at the start.
 For practice.org and practice.md, the practice text, unchanged; notes.org
-is emptied.  Undo can't take it back."
+is emptied but for its comment.  Undo can't take it back."
   (interactive)
   (unless (memq (current-buffer) earwig-tutorial--buffers)
     (user-error "Not a buffer of the tutorial: %s"
                 (mapconcat #'buffer-name (seq-filter #'buffer-live-p earwig-tutorial--buffers)
                            ", ")))
-  (earwig-tutorial--copy (file-name-nondirectory buffer-file-name))
-  (revert-buffer t t)
-  (setq-local sentence-end-double-space nil)
+  (let ((name (file-name-nondirectory buffer-file-name)))
+    (earwig-tutorial--copy name)
+    (revert-buffer t t)
+    (earwig-tutorial--start name))
   (message "%s is as it was at the start" (buffer-name)))
 
 ;;;###autoload

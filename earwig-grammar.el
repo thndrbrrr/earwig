@@ -238,13 +238,13 @@ SPEC is one of these, where UNIT is a value of `earwig-unit', WORDS,
 A and B are words, and PART, SCOPE, TARGET, FIRST and LAST other
 `earwig-target's:
   parts of the buffer: (units QUANTITY UNIT FILTER SCOPE), (region),
-    (that), (buffer), (parent), (body PART), (under PART),
+    (that), (buffer), (parent), (list), (body PART), (under PART),
     (subheadings PART)
   words in it: (words WORDS), (through A B), (in TARGET PART), (every
     WORDS PART), (near DIRECTION WORDS)
   the cursor: (here), the word it's in, or the empty place it is
   made of others: (edge EDGE TARGET), (span FIRST LAST), (and FORCED
-    TARGET...)
+    TARGET...), (back-to SPAN), SPAN from the cursor back to a target
 For `units', QUANTITY picks among the UNITs FILTER lets through, in
 SCOPE, or nil for UNIT's natural container (earwig-edit.el): nil is
 the one with FILTER nearest point, (this) the one around point, (next
@@ -397,6 +397,11 @@ nearest, and one without the one around point."
   :interactive nil
   (earwig--target-make '(subheadings nil)))
 
+(phony-defun earwig-part-list ((? (| "the" "this" "that" "current" "the current")) "list")
+  "The list point is in: its items at the level of the one point is in."
+  :interactive nil
+  (earwig--target-make '(list)))
+
 (phony-defun earwig--link
     ((| (seq (plain earwig--selector) (| "in" "of"))
         (seq (filtered earwig--selector-filtered) "in")
@@ -432,7 +437,7 @@ scope of the one before."
                                 (last (| earwig--selector earwig--selector-filtered
                                          earwig-part-region earwig-part-that
                                          earwig-part-buffer earwig-part-parent
-                                         earwig-part-subheadings)))
+                                         earwig-part-subheadings earwig-part-list)))
   "A part of the buffer, each selector in the next: \"this paragraph\",
 \"the first word of the second sentence in the section with budget\"."
   :contributes-to earwig-part
@@ -455,13 +460,14 @@ target, like \"this\" or \"next\": \"wrap the word this in quotes\"."
   :contributes-to earwig-target
   (earwig--target-make (list 'words words)))
 
-(phony-defun earwig-target-through ((from earwig-words) (| "through" "thru" "until")
+(phony-defun earwig-target-through ((from earwig-words) (| "through" "thru" "until" "till" "til" "'til")
                                     (to earwig-words))
   "From the words FROM to the words TO."
   :contributes-to earwig-target
   (earwig--target-make (list 'through from to)))
 
-(phony-defun earwig-target-from ("from" (from earwig-words) (| "to" "through" "thru" "until")
+(phony-defun earwig-target-from ("from" (from earwig-words)
+                                 (| "to" "through" "thru" "until" "till" "til" "'til")
                                  (to earwig-words))
   "From the words FROM to the words TO."
   :contributes-to earwig-target
@@ -516,7 +522,7 @@ target, like \"this\" or \"next\": \"wrap the word this in quotes\"."
                            (list 'span first last)))))
 
 (phony-defun earwig-target-span ((first (| earwig--simple-target earwig-target-edge))
-                                 (| "through" "thru" "until")
+                                 (| "through" "thru" "until" "till" "til" "'til")
                                  (last (| earwig--simple-target earwig-target-edge)))
   "From the start of FIRST to the end of LAST: \"the second sentence
 through the end of this paragraph\"."
@@ -524,7 +530,7 @@ through the end of this paragraph\"."
   (earwig--span-target first last))
 
 (phony-defun earwig-target-span-from ("from" (first (| earwig--simple-target earwig-target-edge))
-                                      (| "to" "through" "thru" "until")
+                                      (| "to" "through" "thru" "until" "till" "til" "'til")
                                       (last (| earwig--simple-target earwig-target-edge)))
   "From the start of FIRST to the end of LAST."
   :contributes-to earwig-target
@@ -541,13 +547,67 @@ as DIRECTION is `previous' or `next'."
                (earwig--target-make (list 'near direction (cadr spec)))
              target)))))
 
-(phony-defun earwig-target-from-here ((direction (| "back to" "until" "up to"))
+(phony-defun earwig-target-from-here ((direction (| "back to" "until" "up to" "till" "til" "'til"))
                                       (target (| earwig--simple-target earwig-target-edge)))
   "From the cursor back to TARGET, or on until it: \"rewrite back to however\".
 Words are the nearest before the cursor for \"back to\", after it
 otherwise; they're part of it."
   :contributes-to earwig-target
-  (earwig--from-here target (if (equal direction "back to") 'previous 'next)))
+  (if (equal direction "back to")
+      (earwig--target-make (list 'back-to (earwig--from-here target 'previous)))
+    (earwig--from-here target 'next)))
+
+(phony-defun earwig-target-to ("to" (target (| earwig-target-part earwig-target-edge
+                                               earwig-target-literal earwig-target-near)))
+  "From the cursor on to TARGET, as \"until\": \"delete to the end of the line\".
+Not to words alone, which many phrases start with \"to\": \"delete to
+do\" deletes the words \"to do\"; \"the word\" says them: \"delete to
+the word however\"."
+  :contributes-to earwig-target
+  (earwig--from-here target 'next))
+
+(phony-defun earwig-target-from-back ("from" (target (| earwig--simple-target earwig-target-edge)))
+  "From TARGET to the cursor, as \"back to\" TARGET: \"rewrite from however\".
+Words are the nearest before the cursor.  Not read where \"to\",
+\"until\" or \"through\" follows in the command, which makes a span:
+see `earwig--from-back-clash-p'."
+  :contributes-to earwig-target
+  (earwig--target-make (list 'back-to (earwig--from-here target 'previous))))
+
+(defconst earwig--span-words '("to" "until" "through" "thru" "till" "til" "'til")
+  "Words that end the first target of a span: \"from A to B\".")
+
+(defun earwig--from-back-clash-p (ast words)
+  "Non-nil if AST reads \"from X\" alone where WORDS make it a span.
+WORDS are the command's, as said.  A reading of \"from X\" as
+`earwig-target-from-back' is ruled out where one of
+`earwig--span-words' follows \"from\": \"copy from A to the end of
+the paragraph\" copies the span from A to the end of the paragraph,
+rather than the text from A to the cursor to its end."
+  (and (memq 'earwig-target-from-back (flatten-tree ast))
+       (let ((words (mapcar (lambda (word)
+                              (downcase (replace-regexp-in-string "[^[:alnum:]']" "" word)))
+                            words)))
+         (seq-some (lambda (tail) (seq-intersection (cdr tail) earwig--span-words))
+                   (cl-loop for tail on words
+                            when (equal (car tail) "from") collect tail)))))
+
+(defun earwig--bare-unit-p (words)
+  "Non-nil if WORDS, a list of words as said, are only a unit: \"line\".
+Without a quantity, determiner or filter: see `earwig--ruled-out-p'."
+  (let ((said (mapconcat (lambda (word) (downcase (replace-regexp-in-string "[^[:alnum:]']" "" word)))
+                         words " ")))
+    (and (assoc said earwig--units) t)))
+
+(defun earwig--ruled-out-p (ast words)
+  "Non-nil if AST, a reading of the command WORDS as said, is ruled out.
+That's \"from X\" alone where it's a span, see
+`earwig--from-back-clash-p'; and \"go to\" a bare unit, as \"go to
+line\" or \"go to heading\", which other commands finish with a number
+or a name, so they're not complete without it."
+  (or (earwig--from-back-clash-p ast words)
+      (and (eq (car-safe ast) 'earwig-say-go-to)
+           (earwig--bare-unit-p (nthcdr 2 words)))))
 
 (phony-defun earwig-target-rest ((? "the") "rest of" (part earwig-part))
   "From the cursor to the end of PART: \"the rest of this sentence\"."
@@ -557,6 +617,7 @@ otherwise; they're part of it."
 (phony-defun earwig--one-target ((target (| earwig--simple-target earwig-target-edge
                                             earwig-target-every earwig-target-span
                                             earwig-target-span-from earwig-target-from-here
+                                            earwig-target-to earwig-target-from-back
                                             earwig-target-rest)))
   "A target that isn't several joined by \"and\"."
   :interactive nil
@@ -692,7 +753,10 @@ Phony's, from `earwig--grammar'."
                   :greedy greedy :free count :signature signature
                   :separator (get (car ast) 'earwig-separator)
                   :user (not (memq (car ast) earwig--commands)))))
-             (aref spans start))))
+             (seq-remove (pcase-lambda (`(,end ,ast ,_cost))
+                           (earwig--ruled-out-p
+                            ast (mapcar #'car (seq-subseq tokens start end))))
+                         (aref spans start)))))
     table))
 
 (defun earwig--chain-starts (tokens)
@@ -834,9 +898,36 @@ TABLE and BEST are from `earwig--candidates' and `earwig--plan'."
 
 (defconst earwig--irregular-command-words
   '(("undid" . "undo") ("undone" . "undo") ("redid" . "redo") ("redone" . "redo")
+    ("did" . "do") ("done" . "do")
     ("chose" . "choose") ("chosen" . "choose") ("rewrote" . "rewrite")
-    ("rewritten" . "rewrite") ("went" . "go") ("gone" . "go") ("kept" . "keep"))
-  "Forms of command words that `earwig--word-stems' doesn't find, as (FORM . WORD).")
+    ("rewritten" . "rewrite") ("wrote" . "write") ("written" . "write")
+    ("went" . "go") ("gone" . "go") ("kept" . "keep")
+    ("began" . "begin") ("begun" . "begin") ("broke" . "break") ("broken" . "break")
+    ("brought" . "bring") ("bought" . "buy") ("caught" . "catch") ("drew" . "draw")
+    ("drawn" . "draw") ("drove" . "drive") ("driven" . "drive") ("fed" . "feed")
+    ("felt" . "feel") ("fought" . "fight") ("found" . "find") ("froze" . "freeze")
+    ("frozen" . "freeze") ("forgot" . "forget") ("forgotten" . "forget")
+    ("gave" . "give") ("given" . "give") ("got" . "get") ("gotten" . "get")
+    ("grew" . "grow") ("grown" . "grow") ("held" . "hold") ("hid" . "hide")
+    ("hidden" . "hide") ("knew" . "know") ("known" . "know") ("led" . "lead")
+    ("left" . "leave") ("lent" . "lend") ("lost" . "lose") ("made" . "make")
+    ("meant" . "mean") ("met" . "meet") ("paid" . "pay") ("ran" . "run")
+    ("rang" . "ring") ("rung" . "ring") ("rose" . "rise") ("risen" . "rise")
+    ("said" . "say") ("saw" . "see") ("seen" . "see") ("sought" . "seek")
+    ("sold" . "sell") ("sent" . "send") ("shook" . "shake") ("shaken" . "shake")
+    ("shown" . "show") ("shrank" . "shrink") ("shrunk" . "shrink")
+    ("slept" . "sleep") ("spoke" . "speak") ("spoken" . "speak") ("spent" . "spend")
+    ("spun" . "spin") ("stood" . "stand") ("stole" . "steal") ("stolen" . "steal")
+    ("struck" . "strike") ("swept" . "sweep") ("swore" . "swear") ("sworn" . "swear")
+    ("swam" . "swim") ("swum" . "swim") ("swung" . "swing") ("took" . "take")
+    ("taken" . "take") ("taught" . "teach") ("tore" . "tear") ("torn" . "tear")
+    ("told" . "tell") ("thought" . "think") ("threw" . "throw") ("thrown" . "throw")
+    ("understood" . "understand") ("woke" . "wake") ("woken" . "wake")
+    ("wore" . "wear") ("worn" . "wear") ("won" . "win") ("wound" . "wind")
+    ("withdrew" . "withdraw") ("withdrawn" . "withdraw"))
+  "Irregular verb forms `earwig--word-stems' doesn't find, as (FORM . WORD).
+Common English verbs, not only those of Earwig's commands: a form
+counts where WORD is a command word, Earwig's or one of your own.")
 
 (defvar earwig--command-words nil
   "(GRAMMAR . WORDS): `earwig--command-words' for GRAMMAR.
@@ -883,21 +974,39 @@ As \"stop\" for \"stopped\", \"stops\" and \"stopping\", or \"copy\" for
           (when (and (member suffix '("ed" "ing"))
                      (>= n 3)
                      (eq (aref stem (1- n)) (aref stem (- n 2)))
-                     (not (memq (aref stem (1- n)) '(?a ?e ?i ?o ?u ?l ?s))))
+                     (not (memq (aref stem (1- n)) '(?a ?e ?i ?o ?u))))
             (push (substring stem 0 -1) stems)))))
     (delete-dups (nreverse stems))))
 
 (defun earwig--word-base-form (word words)
   "Return the command word or phrase WORD is another form of, or nil.
 As \"stop\" for \"stopped\", or \"title case\" for \"titlecased\" and
-\"title-cased\".  WORDS is `earwig--command-words'."
+\"title-cased\".  Or two command words WORD runs together: \"delete
+last\" for \"deletelast\", see `earwig--split-command-word'.  WORDS is
+`earwig--command-words'."
   (let* ((said (downcase word))
          (word (string-replace "-" "" said)))
-    (or (cdr (assoc word earwig--irregular-command-words))
+    (or (let ((base (cdr (assoc word earwig--irregular-command-words))))
+          ;; "done" may be a command word of its own
+          (and base (gethash base words) (not (gethash word words)) base))
         (seq-some (lambda (form)
                     (let ((base (gethash form words)))
                       (and base (not (equal base said)) base)))
-                  (cons word (earwig--word-stems word))))))
+                  (cons word (earwig--word-stems word)))
+        (and (not (gethash word words))
+             (earwig--split-command-word word words)))))
+
+(defun earwig--split-command-word (word words)
+  "Return \"FIRST SECOND\" if WORD is two command words run together, or nil.
+Speech recognition runs words of a command together where the command
+has them in different rules or literals, as \"deletelast\" for \"delete\"
+and \"last\", which `earwig--command-words' doesn't have as a phrase.
+Each part has at least two letters; the longest first part wins.  WORDS
+is `earwig--command-words'."
+  (cl-loop for i from (- (length word) 2) downto 2
+           for first = (gethash (substring word 0 i) words)
+           for second = (and first (gethash (substring word i) words))
+           when second return (concat first " " second)))
 
 (defun earwig--phrase-base-form (first second words)
   "Return the command phrase the words FIRST and SECOND are a form of, or nil.

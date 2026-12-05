@@ -227,6 +227,8 @@ that begin and end words aren't cut.  nil to send segments whole."
 (declare-function earwig--log-transcription "earwig" (raw result))
 (declare-function earwig--split-at-wake-word "earwig-commands" (text))
 (declare-function earwig--process-text "earwig" (text target pos))
+(declare-function earwig--run-commands-after-dictation "earwig" (target))
+(declare-function earwig--literal-wake-word-regexp "earwig-commands" ())
 (declare-function earwig--terminal-p "earwig" (buffer))
 (declare-function earwig--follow-point "earwig" (marker))
 (declare-function earwig--evil-stepped-back-p "earwig" (pos target))
@@ -955,7 +957,7 @@ or a command with `earwig-provisional-command-display' set to
                      (earwig--provisional-command-face)
                    (earwig--provisional-face clean)))
            (command (cond
-                     (split (earwig--provisional-command-text (cdr split) t))
+                     (split (earwig--provisional-command-text (or (cdr split) "") t))
                      ((not (eq face 'earwig-provisional))
                       (earwig--provisional-command-text clean))))
            (terminal (and buffer (earwig--terminal-p buffer)))
@@ -1229,8 +1231,9 @@ otherwise it must start with a wake word."
                             (if woken
                                 ;; The last, if the wake word was said again
                                 (car (last (earwig--split-at-wake-words
-                                            (cdr (or (earwig--stream-woken-split clean)
-                                                     (cons "" clean))))))
+                                            (or (cdr (or (earwig--stream-woken-split clean)
+                                                         (cons "" clean)))
+                                                ""))))
                               (and earwig-wake-word-commands
                                    (earwig--strip-wake-word clean)))))
                       (and command (earwig--command-complete-p command))))))
@@ -1436,8 +1439,15 @@ is in starts, as Pincer's VAD tells it, if it does."
 Split at the wake word (`earwig--split-at-wake-word'), or, when it
 isn't transcribed as one of `earwig-wake-words', where the commands
 TEXT ends with begin (`earwig--split-at-command').  BEFORE is dictation;
-a comma it ends with, put there for the wake word, is a period."
-  (let ((split (or (earwig--split-at-wake-word text) (earwig--split-at-command text))))
+a comma it ends with, put there for the wake word, is a period.  If the
+wake word is only after `earwig-literal-word', all of TEXT is dictation,
+and COMMAND is nil."
+  (let ((split (or (earwig--split-at-wake-word text)
+                   ;; Only "literal Zelda": all dictation
+                   (and (let ((case-fold-search t))
+                          (string-match-p (earwig--literal-wake-word-regexp) text))
+                        (cons text nil))
+                   (earwig--split-at-command text))))
     (when split
       (cons (replace-regexp-in-string "[,;:]+\\'" "." (string-trim-right (car split)))
             (cdr split)))))
@@ -1455,13 +1465,31 @@ as \"sell the\"."
              for command = (string-join (nthcdr i words) " ")
              when (let ((cancel (earwig--strip-cancel-word command)))
                     (earwig-find-commands (if cancel (car cancel) command)))
-             return (let ((before (seq-take words i)))
-                      (cl-loop for k from 1 to (min 3 i)
-                               when (member (earwig--sound-key
-                                             (string-join (last before k) " "))
-                                            (earwig--wake-word-keys))
-                               return (setq before (butlast before k)))
-                      (cons (string-join before " ") command)))))
+             return (cons (string-join (earwig--drop-wake-word-sound (seq-take words i)) " ")
+                          command))))
+
+(defun earwig--drop-wake-word-sound (words)
+  "Return WORDS without the words they end with that sound like a wake word.
+Up to three, like one of `earwig-wake-words' by `earwig--sound-key',
+the fewest that are.  A wake word that starts with words of no
+consonants, as \"hey\" in \"hey jarvis\", takes as many such words
+before them too, as \"hay\" in \"hay Jarvis\"."
+  (cl-loop for k from 1 to (min 3 (length words))
+           for key = (earwig--sound-key (string-join (last words k) " "))
+           for wake = (seq-find (lambda (wake)
+                                  (let ((wake-key (earwig--sound-key wake)))
+                                    ;; One consonant would match too many words
+                                    (and (>= (length wake-key) 2) (equal wake-key key))))
+                                earwig-wake-words)
+           when wake
+           return (let ((before (butlast words k)))
+                    (dolist (_ (seq-take-while
+                                (lambda (word) (string-empty-p (earwig--sound-key word)))
+                                (split-string wake))
+                               before)
+                      (when (and before (string-empty-p (earwig--sound-key (car (last before)))))
+                        (setq before (butlast before)))))
+           finally return words))
 
 (defun earwig--sound-key (text)
   "Return a rough key for how TEXT sounds: its consonants, simplified.
@@ -1474,12 +1502,6 @@ as \"sell the\"."
       (setq key (replace-regexp-in-string from to key t)))
     key))
 
-(defun earwig--wake-word-keys ()
-  "Return the `earwig--sound-key' of each of `earwig-wake-words', if long enough.
-A key of one consonant would match too many words."
-  (seq-filter (lambda (key) (>= (length key) 2))
-              (mapcar #'earwig--sound-key earwig-wake-words)))
-
 (defun earwig--stream-woken-transcribed (raw start kind)
   "Act on the transcription RAW of a segment at byte START after the wake word.
 That's a segment Pincer's wake word started.  What's before the wake
@@ -1489,7 +1511,8 @@ KIND is as in `earwig--stream-commands'.  The wake word said again in
 it starts the next command, see `earwig-repeated-wake-word'."
   (let* ((clean (if earwig-log (earwig--log-clean raw) (earwig-clean raw)))
          (split (or (earwig--stream-woken-split clean) (cons "" clean)))
-         (commands (earwig--split-at-wake-words (string-trim (cdr split)))))
+         (commands (and (cdr split)
+                        (earwig--split-at-wake-words (string-trim (cdr split))))))
     (when (earwig-heard-words-p (car split))
       (earwig--stream-insert (car split) start))
     (earwig--stream-follow-point)
@@ -1497,7 +1520,9 @@ it starts the next command, see `earwig-repeated-wake-word'."
     (when earwig-log
       (earwig--log-woken-split raw clean split commands kind start))
     (if (null commands)
-        (earwig--log-message "Wake word heard, but no command")
+        ;; Not for "literal Zelda" alone, which Pincer took for the wake word
+        (when (cdr split)
+          (earwig--log-message "Wake word heard, but no command"))
       ;; Where the dictation was when it was said
       (earwig--with-command-place earwig--stream-target
         (cl-loop for (command . more) on commands
@@ -1746,7 +1771,9 @@ unless point had moved.  Point follows the text."
                   (later earwig--stream-provisional-for))
         (when (and later later-raw (/= later start)
                    (not (earwig--terminal-p buffer)))
-          (earwig--stream-show-provisional later-raw later later-end))))))
+          (earwig--stream-show-provisional later-raw later later-end))))
+    ;; Said after a wake word in it, Pincer's missed
+    (earwig--run-commands-after-dictation target)))
 
 (defun earwig--stream-finish ()
   "Wrap up the streaming dictation: one undo step, indicator off."

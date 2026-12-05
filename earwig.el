@@ -805,17 +805,52 @@ wake word, as the recording starts before it; see
   (setq earwig--preview-timer nil
         earwig--preview-request nil))
 
+(defvar earwig--commands-after-dictation nil
+  "The commands said after a wake word in the dictation just processed.
+`earwig--process-text' sets them, for its caller to run once the
+dictation before them is in, with `earwig--run-commands-after-dictation'.")
+
 (defun earwig--insert-transcription (raw target)
   "Clean up the transcription RAW, then act on it at the marker TARGET.
-A command is run; dictation is inserted, as one undo step."
+A command is run; dictation is inserted, as one undo step, and then
+the commands said after a wake word in it run."
   (let* ((buffer (marker-buffer target))
-         (text (earwig--process-text raw buffer (marker-position target))))
+         (text (earwig--process-text raw buffer (marker-position target)))
+         ;; After the dictation, once it's in
+         (after (copy-marker target t)))
+    (unwind-protect
+        (progn
+          (cond
+           ((stringp text)
+            (earwig--insert-text text target))
+           ;; Headings and items
+           (text
+            (earwig-insert-dictation text buffer (marker-position target))))
+          (earwig--run-commands-after-dictation after))
+      (set-marker after nil))))
+
+(defun earwig--run-commands-after-dictation (target)
+  "Run `earwig--commands-after-dictation' at TARGET, after the dictation.
+TARGET is a marker.
+Each as one said after Pincer's wake word: one that isn't a command
+isn't dictated, Earwig says so.  Said again, the wake word starts the
+next one, see `earwig-repeated-wake-word'."
+  (let ((commands (seq-filter #'earwig-heard-words-p earwig--commands-after-dictation))
+        (wake earwig--commands-after-dictation))
+    (setq earwig--commands-after-dictation nil)
     (cond
-     ((stringp text)
-      (earwig--insert-text text target))
-     ;; Headings and items
-     (text
-      (earwig-insert-dictation text buffer (marker-position target))))))
+     ((or (null wake) (null (marker-buffer target))))
+     ((null commands)
+      (earwig--log-message "Wake word heard, but no command"))
+     (t
+      (earwig--with-command-place target
+        (cl-loop for (command . more) on commands
+                 do (earwig--stream-woken-command
+                     command
+                     (cond ((not more) 'command)
+                           ((eq earwig-repeated-wake-word 'start-over) 'drop)
+                           (t 'if-complete))
+                     (marker-buffer target))))))))
 
 (defun earwig--insert-text (text target)
   "Insert the dictation TEXT at the marker TARGET; point follows it.
@@ -967,7 +1002,11 @@ dictating, it just carries on there."
 Runs a command, or says dictation can't go in, and returns nil.
 Otherwise returns the dictation to insert, fitted to where it goes; or,
 when it makes headings or list items, a list of parts for
-`earwig-insert-parts'."
+`earwig-insert-parts'.  With `earwig-wake-word-commands', what's said
+after a wake word in dictation is a command, never dictation: it's
+left in `earwig--commands-after-dictation', to run once the dictation
+before it is in."
+  (setq earwig--commands-after-dictation nil)
   (let ((result (earwig--process-text-1 text target pos)))
     (when earwig-log
       (earwig--log-transcription text result))
@@ -1029,7 +1068,19 @@ Return the symbol `command' for a command."
                     (let ((rest (earwig--strip-wake-word text)))
                       (and rest
                            (or (earwig--strip-cancel-word rest) (earwig-find-commands rest))
-                           rest))))))
+                           rest)))))
+         ;; A wake word in dictation: what's after it isn't dictated
+         (split (and (not command) earwig-wake-word-commands
+                     (earwig--split-at-wake-word text))))
+    (when split
+      (setq text (replace-regexp-in-string "[,;:]+\\'" "." (car split))
+            earwig--commands-after-dictation
+            (or (earwig--split-at-wake-words (string-trim (cdr split))) (list "")))
+      (earwig--log "split" "at the wake word: dictation %S, commands %S"
+                   text earwig--commands-after-dictation))
+    ;; "literal Zelda" is dictated as "Zelda"
+    (when earwig-wake-word-commands
+      (setq text (earwig--drop-literal-word text)))
     (cond
      (command
       (earwig--act-on-command command target))

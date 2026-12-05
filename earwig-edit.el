@@ -205,6 +205,8 @@
 (declare-function earwig--sentence-start-p "earwig-cleanup" (pos))
 (declare-function earwig--opening-quote-p "earwig-cleanup" (char before &optional kind))
 (declare-function org-end-of-meta-data "org" (&optional full))
+(declare-function org-toggle-checkbox "org-list" (&optional toggle-presence))
+(declare-function earwig-choose-open-p "earwig-choose" (&optional multiple))
 (declare-function evil-yank-line-handler "evil-common" (text))
 (declare-function evil-visual-select "evil-states" (beg end &optional type dir message))
 (declare-function evil-visual-state-p "evil-states" (&optional state))
@@ -228,8 +230,12 @@
   "Regexp for a text unit, the singular in group 1.")
 
 (defvar earwig--edit-last nil
-  "(BUFFER REGEXP KIND BEG END) of the last word target selected or gone to.
-KIND is `select', `before' or `after'; for \"next one\".")
+  "(BUFFER REGEXP KIND BEG END UNITS) of the last target selected or gone to.
+For \"next one\": REGEXP for words, to find the next place they are;
+UNITS, (UNIT FILTER SCOPE), for a unit, as \"the next heading\" or
+\"the item with milk\", to find the next UNIT that FILTER lets through
+in SCOPE, as in `earwig-target'.  BEG and END are the words or the unit.
+KIND is `select', or `before' or `after' for where point went.")
 
 ;;;; Ranges
 
@@ -272,10 +278,10 @@ KIND is `select', `before' or `after'; for \"next one\".")
 (defun earwig--last-units (n unit)
   "Return (BEG . END) of the N UNITs (a string) before point.
 A word comes without the punctuation after it.  A sentence point is at
-the end of counts, also when point is just before its period; one point
-is inside doesn't, so it's those before it; nor does a paragraph point
-is inside, short of its end.  In evil's normal state the character under
-the cursor counts as before it."
+the end of, after its period, counts; one point is inside doesn't, also
+when point is just before its period, so it's those before it; nor does
+a paragraph point is inside, short of its end.  In evil's normal state
+the character under the cursor counts as before it."
   (cond
    ((equal unit "line")
     (cons (line-beginning-position (- 1 n)) (line-end-position 0)))
@@ -327,14 +333,21 @@ Not a sentence or paragraph point is inside: those after it."
           ("paragraph" (forward-paragraph n) (skip-chars-backward " \t\n")))
         (if (equal unit "word") (earwig--unmarked beg (point)) (cons beg (point))))))))
 
+(defun earwig--sentence-ended-p (pos end)
+  "Non-nil if a sentence ending at END has ended at POS, before END.
+POS is after its period, question or exclamation mark, and only
+closing quotes, brackets or emphasis are after it, as in \"Go.|\"."
+  (and (memq (char-before pos) '(?. ?? ?! ?…))
+       (string-match-p "\\`[]\"'”’)*_/=~+`]*\\'" (buffer-substring pos end))))
+
 (defun earwig--sentences-near (n pos after)
   "Return (BEG . END) of the N sentences before POS, or AFTER it.
 Those of the paragraphs (`earwig--blocks') up to the heading before POS,
 or after it: a list item or an Org planning line doesn't run into the
 text after it, and a heading isn't one.  Before POS, the sentence POS is
-at the end of counts, also when it's just before its period; after, the
-one POS is at the start of.  Fewer if there aren't N; signals a
-`user-error' if there's none."
+at the end of counts, after its period, but not when POS is just before
+it: that's inside it; after, the one POS is at the start of.  Fewer if
+there aren't N; signals a `user-error' if there's none."
   (let ((lines 8) found)
     (while (let* ((from (if after pos (save-excursion (goto-char pos) (forward-line (- lines)) (point))))
                   (to (if after (save-excursion (goto-char pos) (forward-line lines) (point)) pos))
@@ -363,8 +376,7 @@ one POS is at the start of.  Fewer if there aren't N; signals a
                                              sentences)
                              (cl-remove-if (pcase-lambda (`(,_ ,end))
                                              (and (> end pos)
-                                                  (string-match-p "[[:alnum:]]"
-                                                                  (buffer-substring pos end))))
+                                                  (not (earwig--sentence-ended-p pos end))))
                                            sentences))))
              (and (< (length found) n)
                   (not heading)
@@ -484,6 +496,7 @@ That's the last dictation, or text a command put in after it."
                (earwig--filter-text filter)
                (if scope (concat " in " (funcall text scope)) "")))
       ('(parent) "the parent heading")
+      ('(list) "this list")
       (`(body ,heading) (concat "the body of " (funcall text heading)))
       (`(under ,heading) (concat "everything under " (funcall text heading)))
       (`(subheadings ,heading)
@@ -491,6 +504,8 @@ That's the last dictation, or text a command put in after it."
       (`(words ,words) words)
       (`(through ,a ,b) (format "%s through %s" a b))
       (`(span ,a ,b) (format "%s through %s" (funcall text a) (funcall text b)))
+      (`(back-to ,span)
+       (concat "back to " (funcall text (nth 2 (earwig-target-spec span)))))
       (`(in ,what ,part) (format "%s in %s" (funcall text what) (funcall text part)))
       (`(every ,words ,part)
        (format "every %s%s" words (if part (concat " in " (funcall text part)) "")))
@@ -1535,7 +1550,7 @@ under it, as for vi's d$ and d0."
       (list pos pos nil nil "edge"))))
 
 (defconst earwig--part-kinds
-  '(region that units buffer parent body under subheadings span)
+  '(region that units buffer parent list body under subheadings span back-to)
   "The kinds of `earwig-target' spec that name a part of the buffer.")
 
 (defun earwig--resolve (spec &optional empty-ok)
@@ -1557,6 +1572,7 @@ or if it's a part of the buffer with nothing in it, unless EMPTY-OK."
             (pcase-let ((`(,heading . ,headings) (earwig--heading-of nil)))
               (list (earwig--heading-title (or (earwig--parent heading headings)
                                                (user-error "No heading above this one"))))))
+           ('(list) (list (or (car (earwig--lists-at (point))) (user-error "No list here"))))
            (`(body ,target)
             (pcase-let ((`(,heading . ,headings) (earwig--heading-of target)))
               (list (earwig--body heading headings))))
@@ -1615,6 +1631,7 @@ or if it's a part of the buffer with nothing in it, unless EMPTY-OK."
                             (earwig--target last))))))
               (list (list (min (car a) (car b)) (max (cadr a) (cadr b))
                           (and (nth 2 a) (nth 2 b)) nil nil))))
+           (`(back-to ,span) (earwig--resolve (earwig-target-spec span) empty-ok))
            (`(and ,forced . ,targets) (earwig--resolve-and forced targets))
            (_ (error "Not a target: %S" spec)))))
     (when (and (not empty-ok) (memq (car spec) earwig--part-kinds) (not (eq (car spec) 'body)))
@@ -2232,8 +2249,8 @@ Nil is the region.  See the commentary of earwig-edit.el."
       (pcase-let ((`(,beg ,end ,line-p ,regexp) (car ranges)))
         (when (and (= beg end) (not (eq verb 'select)))
           (user-error "Nothing there: %s" (earwig--spec-text (earwig-target-spec target))))
-        (setq earwig--edit-last (and regexp (eq verb 'select)
-                                     (list (current-buffer) regexp 'select beg end)))
+        (setq earwig--edit-last (and (eq verb 'select)
+                                     (earwig--step-last target regexp 'select beg end)))
         (earwig--apply-verb verb beg end line-p))))))
 
 (defun earwig-cmd-format (style target)
@@ -2253,9 +2270,107 @@ Nil is the region.  See the commentary of earwig-edit.el."
       (set-marker end nil))
     (message "%s%s" done (if (cdr ranges) (format ", %d places" (length ranges)) ""))))
 
+;;;; Checkboxes
+
+(defun earwig--checkboxes-in (target)
+  "Return the checkboxes TARGET has, as lists of item starts, one per range.
+A range's are those of the checkbox items that start in it, sub-items
+too; if none does, those of the innermost checkbox item it starts in,
+with its sub-items: \"check milk\" checks the item with milk in it.
+Nil TARGET is the region, or else the item at point.  Signals a
+`user-error' if there's none."
+  (let* ((items (earwig--items-of "checkbox"))
+         (ranges (earwig--ranges (or target (and (not (earwig--region))
+                                                 (earwig--target-make '(here))))))
+         (groups
+          (delq nil
+                (mapcar
+                 (pcase-lambda (`(,beg ,end . ,_))
+                   (let ((around (earwig--item-at beg items)))
+                     (mapcar #'car
+                             (or (cl-remove-if-not (lambda (item) (and (<= beg (car item))
+                                                                       (< (car item) end)))
+                                                   items)
+                                 (and around
+                                      (cl-remove-if-not (lambda (item)
+                                                          (<= (car around) (car item) (cdr around)))
+                                                        items))))))
+                 ranges))))
+    (or groups (user-error "No checkbox there"))))
+
+(defun earwig--checkbox-checked-p (pos)
+  "Non-nil if the item starting at POS has a checked checkbox: [x] or [X]."
+  (save-excursion
+    (goto-char pos)
+    (and (looking-at earwig--md-item-regexp)
+         (match-beginning 5)
+         (memq (char-after (1+ (match-beginning 5))) '(?x ?X))
+         t)))
+
+(defun earwig--set-checkbox (pos on)
+  "Check the checkbox of the item starting at POS, or uncheck it, as ON.
+Return non-nil if it changed.  In Org, with Org's own toggling, which
+updates the [1/3] cookies and the [-] of the items above it."
+  (unless (eq (earwig--checkbox-checked-p pos) on)
+    (save-excursion
+      (goto-char pos)
+      (if (derived-mode-p 'org-mode)
+          ;; Only this item, not the region's
+          (let ((mark-active nil))
+            (org-toggle-checkbox))
+        (when (looking-at earwig--md-item-regexp)
+          (goto-char (1+ (match-beginning 5)))
+          (delete-char 1)
+          (insert (if on "x" " ")))))
+    t))
+
+(defun earwig-cmd-checkbox (how target)
+  "Check, uncheck or toggle the checkboxes of TARGET, as HOW says.
+HOW is `check', `uncheck' or `toggle'.  TARGET is an `earwig-target',
+nil for the region or the item at point; see `earwig--checkboxes-in'
+for which checkboxes it has.  Toggling sets those of each range of it
+as the first is not: \"toggle this item\" checks the item and its
+sub-items, or unchecks them all."
+  (barf-if-buffer-read-only)
+  (let ((done (make-hash-table))
+        changes)
+    (dolist (group (earwig--checkboxes-in target))
+      (let ((on (pcase how
+                  ('check t)
+                  ('uncheck nil)
+                  (_ (not (earwig--checkbox-checked-p (car group)))))))
+        (dolist (pos group)
+          (unless (gethash pos done)
+            (puthash pos t done)
+            (push (cons (copy-marker pos) on) changes)))))
+    ;; Sub-items first, the last pushed, so Org sets the items above them
+    (let ((changed 0))
+      (earwig--one-undo-step
+        (pcase-dolist (`(,pos . ,on) (sort changes (lambda (a b) (> (car a) (car b)))))
+          (when (earwig--set-checkbox pos on)
+            (cl-incf changed)
+            (earwig--flash-change pos (save-excursion (goto-char pos) (line-end-position))))
+          (set-marker pos nil)))
+      (earwig--done-with-region)
+      (message (if (= changed 0)
+                   (format "%s already" (if (eq how 'uncheck) "Unchecked" "Checked"))
+                 (format "%s %d checkbox%s"
+                         (pcase how ('check "Checked") ('uncheck "Unchecked") (_ "Toggled"))
+                         changed (if (= changed 1) "" "es")))))))
+
 (defun earwig--go (kind beg end)
   "Put point before (KIND `before') or after BEG to END."
   (goto-char (if (eq kind 'before) beg end)))
+
+(defun earwig--step-last (target regexp kind beg end)
+  "Return `earwig--edit-last' for TARGET, an `earwig-target', at BEG to END.
+REGEXP is that of its words, if it's words; KIND is `select', `before'
+or `after'.  \"next one\" steps from it if it's words or a unit, as
+\"the next heading\" is."
+  (let ((units (pcase (and target (earwig-target-spec target))
+                 (`(units ,quantity ,unit ,filter ,scope)
+                  (and (not (equal quantity '(every))) (list unit filter scope))))))
+    (list (current-buffer) regexp kind beg end units)))
 
 (defun earwig-cmd-go (kind target)
   "Move point before or after (KIND `before' or `after') TARGET.
@@ -2263,12 +2378,22 @@ TARGET is an `earwig-target'."
   (pcase-let ((`(,beg ,end ,_ ,regexp) (earwig--target target)))
     (push-mark nil t)
     (earwig--go kind beg end)
-    (setq earwig--edit-last (list (current-buffer) regexp kind beg end))))
+    (setq earwig--edit-last (earwig--step-last target regexp kind beg end))))
 
 (defun earwig-cmd-go-to (target)
-  "Move point to TARGET, an `earwig-target', as \"the end of this paragraph\"."
-  (push-mark nil t)
-  (goto-char (car (earwig--target target))))
+  "Move point to TARGET, an `earwig-target': its start, or the edge said.
+As \"the next heading\" or \"the end of this paragraph\".  \"next
+one\" goes on to the next such unit or words, see `earwig--step-last'."
+  (pcase-let* ((spec (earwig-target-spec target))
+               (`(,edge ,inner) (if (eq (car spec) 'edge) (cdr spec) (list 'start target)))
+               (pos (car (earwig--target target)))
+               ;; What the edge is of, to step on from; not every target is one place
+               (`(,beg ,end ,_ ,regexp) (ignore-errors (earwig--target inner))))
+    (push-mark nil t)
+    (goto-char pos)
+    (setq earwig--edit-last
+          (and beg (= pos (if (eq edge 'end) end beg))
+               (earwig--step-last inner regexp (if (eq edge 'end) 'after 'before) beg end)))))
 
 (defvar earwig--go-from nil
   "Marker where point was before the last \"go\" command, for \"go back\".")
@@ -2286,23 +2411,33 @@ change where it goes, as it would with the mark."
     (set-marker earwig--go-from here)))
 
 (defun earwig-cmd-next-match (direction)
-  "Move the last word target selected or gone to on to the next match.
-DIRECTION is `next' or `previous'."
-  (pcase-let ((`(,buffer ,regexp ,kind ,beg ,end) earwig--edit-last))
-    (unless (and regexp (eq buffer (current-buffer)))
-      (user-error "Nothing selected by voice here"))
-    (let* ((case-fold-search t)
-           (match (save-excursion
-                    (if (eq direction 'next)
-                        (progn (goto-char end) (earwig--search regexp nil))
-                      (goto-char beg) (earwig--search regexp nil t)))))
-      (unless match
-        (user-error "No %s match" direction))
-      (setq beg (match-beginning 0) end (match-end 0))
-      (setq earwig--edit-last (list buffer regexp kind beg end))
-      (if (eq kind 'select)
-          (earwig--select beg end)
-        (earwig--go kind beg end)))))
+  "Move the last target selected or gone to on to the next one.
+That's the next place its words are, or the next unit as it picked, as
+the next heading after \"go to the next heading\".  DIRECTION is
+`next' or `previous'."
+  (pcase-let ((`(,buffer ,regexp ,kind ,beg ,end ,units) earwig--edit-last)
+              (line-p nil))
+    (unless (and (or regexp units) (eq buffer (current-buffer)))
+      (user-error "Nothing selected or gone to by voice here"))
+    (if regexp
+        (let* ((case-fold-search t)
+               (match (save-excursion
+                        (if (eq direction 'next)
+                            (progn (goto-char end) (earwig--search regexp nil))
+                          (goto-char beg) (earwig--search regexp nil t)))))
+          (unless match
+            (user-error "No %s match" direction))
+          (setq beg (match-beginning 0) end (match-end 0)))
+      (pcase-let* ((`(,unit ,filter ,scope) units)
+                   (`(,next-beg ,next-end ,next-line-p)
+                    (car (save-excursion
+                           (goto-char beg)
+                           (earwig--resolve (list 'units (list direction 1) unit filter scope))))))
+        (setq beg next-beg end next-end line-p next-line-p)))
+    (setq earwig--edit-last (list buffer regexp kind beg end units))
+    (if (eq kind 'select)
+        (earwig--apply-verb 'select beg end line-p)
+      (earwig--go kind beg end))))
 
 (defun earwig--replacement-case (pos old replacement)
   "Return REPLACEMENT for the text OLD at POS, with OLD's capital if it's needed.
@@ -2481,7 +2616,7 @@ lines (`earwig--paste-lines')."
 (defun earwig--went-here-p ()
   "Non-nil if point is where \"go before\" or \"go after\" put it."
   (pcase earwig--edit-last
-    (`(,buffer ,_ ,kind ,beg ,end)
+    (`(,buffer ,_ ,kind ,beg ,end . ,_)
      (and (eq buffer (current-buffer))
           (memq kind '(before after))
           (= (point) (if (eq kind 'before) beg end))))))
@@ -2614,8 +2749,8 @@ target, whose text NEW replaces."
   (earwig-cmd-replace old new part (and everywhere t)))
 
 (earwig-defcommand earwig-say-next-match ((direction (| "next" "previous")) (| "one" "match"))
-  "Move the last word target selected or gone to on, in DIRECTION."
-  :help "next | previous one    (after select WORDS or go before/after)"
+  "Move the last target selected or gone to on, in DIRECTION."
+  :help "next | previous one    (after select, go to, go before/after)"
   :go t
   (earwig-cmd-next-match (intern direction)))
 
@@ -2625,11 +2760,32 @@ target, whose text NEW replaces."
   :go t
   (earwig-cmd-go (intern kind) target))
 
-(earwig-defcommand earwig-say-go-to ("go to" (target earwig-target-edge))
-  "Go to the start or end of a target."
-  :help "go to the start | end of TARGET"
+(earwig-defcommand earwig-say-go-to ("go to" (target (| earwig-target-edge earwig-target-part
+                                                         earwig-target-literal)))
+  "Go to a part of the buffer, or the start or end of a target.
+Not to words alone, which \"go before\" and \"go after\" go to, nor to a
+bare unit, as \"go to line\": see `earwig--ruled-out-p'."
+  :help "go to PART | the start | end of TARGET   (\"go to the next heading\")"
   :go t
   (earwig-cmd-go-to target))
+
+(earwig-defcommand earwig-say-checkbox
+    ((how (| "check" "check off" "uncheck" "toggle")) (? (target earwig-target)))
+  "Check, uncheck or toggle (HOW) the checkboxes of TARGET, or the region,
+or the item at point."
+  :help "check | uncheck | toggle [TARGET]   (\"check this item\", \"uncheck every checkbox\")"
+  ;; "check all" and "uncheck all" are for an open list to choose from
+  :check (and (not (and (earwig-choose-open-p t) target
+                        (equal (earwig-target-spec target) '(buffer))))
+              (earwig--checkboxes-in target))
+  (earwig-cmd-checkbox (if (equal how "check off") 'check (intern how)) target))
+
+(earwig-defcommand earwig-say-deselect
+    ((| "deselect" "unselect" (seq "clear" (? "the") "selection")))
+  "Deselect: leave evil's visual state, or deactivate the region."
+  :help "deselect | unselect | clear selection"
+  (when (earwig--region)
+    (earwig--done-with-region)))
 
 (earwig-defcommand earwig-say-go-back "go back"
   "Go back to where point was before the last \"go\"."

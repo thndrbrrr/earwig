@@ -111,7 +111,7 @@ Dictation inserted at MARKER fills it.")
 ;;;; Markdown
 
 (defconst earwig--md-item-regexp
-  "^\\([ \t]*\\)\\(?:\\([-+*]\\)\\|\\([0-9]+\\)\\([.)]\\)\\)[ \t]+\\(\\[[ xX]\\][ \t]+\\)?"
+  "^\\([ \t]*\\)\\(?:\\([-+*]\\)\\|\\([0-9]+\\)\\([.)]\\)\\)[ \t]+\\(\\[[ xX-]\\][ \t]+\\)?"
   "A Markdown list item: indentation, bullet or number and delimiter, checkbox.")
 
 (defun earwig--md-code-p (pos)

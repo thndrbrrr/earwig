@@ -378,30 +378,33 @@ Sections swap levels too."
 
 (defun earwig-cmd-rewrite (target)
   "Delete TARGET, an `earwig-target', leaving point there to dictate in its place.
-Of whole lines, a list item's bullet or a heading's stars stay, and the
-dictation fills a heading or item as for a new one.  From the middle of
-a sentence to its end, the punctuation that ends it stays, for the
-dictation to go before, as for \"continue this sentence\"."
+What's deleted is what \"delete\" deletes, the punctuation TARGET ends
+with too, so dictate the punctuation you want in its place.  Of whole
+lines, a list item's bullet or a heading's stars stay, and the
+dictation fills a heading or item as for a new one.  \"back to TARGET\"
+deletes as backspace would, from the cursor back to the start of
+TARGET, punctuation and all.  Dictation starts once the command has
+run, unless it's going on."
   (barf-if-buffer-read-only)
-  (pcase-let ((`(,beg ,end ,line-p ,_ ,unit) (earwig--target target)))
-    (if line-p
-        (setq beg (save-excursion (goto-char beg) (earwig--line-prefix-end)))
-      (unless (or (member unit '("heading" "section" "item"))
-                  (earwig--sentence-start-p beg))
-        (let ((text-end (earwig--sentence-text-end beg end)))
-          (when (save-excursion (goto-char text-end) (looking-at-p "[.?!…]"))
-            (setq end text-end)))))
+  (pcase-let* ((`(,beg ,end ,line-p ,_ ,unit) (earwig--target target))
+               (cursor (point))
+               (back (and (eq (car (earwig-target-spec target)) 'back-to)
+                          (< beg cursor))))
+    (cond
+     (back (setq end cursor))
+     (line-p
+      (setq beg (save-excursion (goto-char beg) (earwig--line-prefix-end)))))
     (undo-boundary)
     (earwig--done-with-region)
     (delete-region beg end)
     (goto-char beg)
-    (unless (or line-p (member unit '("heading" "section" "item")))
+    (unless (or back line-p (member unit '("heading" "section" "item")))
       (earwig--tidy-gap beg))
     (pcase unit
       ;; Dictation fills them as a new heading or item, with a capital
       ((or "heading" "section") (earwig--open-structure-here 'heading))
-      ("item" (earwig--open-structure-here 'item))
-      (_ (earwig--insert-state)))))
+      ("item" (earwig--open-structure-here 'item)))
+    (earwig--dictate-after)))
 
 ;;;; Pairs around text
 
@@ -589,10 +592,45 @@ Nil PAIR is the nearest quotes or brackets."
         (user-error "No %s around it" (if pair (string-replace "-" " " (symbol-name pair))
                                         "quotes or brackets")))))
 
+(defconst earwig--balanced-marks
+  '((?\" . ?\") (?“ . ?”) (?\( . ?\)) (?\[ . ?\]))
+  "Quotes and brackets, as (OPEN . CLOSE), that text wrapped keeps whole.")
+
+(defun earwig--balanced-range (beg end)
+  "Return (BEG . END), widened over a quote or bracket it has only one of.
+As `a \"fireplace' from the last two words of `a \"fireplace\"': its
+closing quote is right after it, or after the punctuation there, which
+then goes with it; an opening one, right before it."
+  (pcase-dolist (`(,open . ,close) earwig--balanced-marks)
+    (let* ((text (buffer-substring-no-properties beg end))
+           (opens (cl-count open text))
+           (closes (if (eq open close) 0 (cl-count close text)))
+           ;; One straight quote: opening if it starts a word
+           (opening (if (eq open close)
+                        (and (cl-oddp opens)
+                             (let ((at (+ beg (cl-position open text :from-end t))))
+                               (or (= at (point-min))
+                                   (memq (char-syntax (char-before at)) '(?\s ?\()))))
+                      (> opens closes)))
+           (closing (if (eq open close) (and (cl-oddp opens) (not opening)) (> closes opens))))
+      (save-excursion
+        (cond ((and opening
+                    (progn (goto-char end)
+                           (looking-at (concat "[.,;:!?…]*" (regexp-quote (string close))))))
+               (setq end (match-end 0)))
+              ((and closing (> beg (point-min)) (eq (char-before beg) open))
+               (setq beg (1- beg)))))))
+  (cons beg end))
+
 (defun earwig-cmd-wrap (pair target)
-  "Put PAIR around TARGET, an `earwig-target', each place it is."
+  "Put PAIR around TARGET, an `earwig-target', each place it is.
+A quote or bracket it has only one of goes in with it
+\(`earwig--balanced-range')."
   (barf-if-buffer-read-only)
-  (let* ((ranges (earwig--ranges target))
+  (let* ((ranges (mapcar (pcase-lambda (`(,beg ,end . ,rest))
+                           (pcase-let ((`(,beg . ,end) (earwig--balanced-range beg end)))
+                             (cons beg (cons end rest))))
+                         (earwig--ranges target)))
          ;; Point at the end of what's wrapped stays after the marks
          (pt (copy-marker (point) (cl-some (lambda (range) (= (point) (cadr range))) ranges)))
          put)

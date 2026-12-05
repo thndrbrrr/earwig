@@ -156,8 +156,26 @@ Learned ones are saved to a temporary `custom-file'."
           (should (string-match-p "^  2 \\[ \\] banana$" (buffer-string))))
         (earwig-run-command "choose one")
         (should (equal (earwig--choice-marked earwig--choice) '(3)))
-        (earwig-run-command "clear selection")
+        (earwig-run-command "uncheck all")
         (should-not (earwig--choice-marked earwig--choice))
+        ;; Check marks, uncheck unmarks, toggle does either
+        (earwig-run-command "check 1 and 2")
+        (earwig-run-command "check 2")
+        (should (equal (sort (copy-sequence (earwig--choice-marked earwig--choice)) #'<) '(1 2)))
+        (earwig-run-command "uncheck 1")
+        (earwig-run-command "uncheck 3")
+        (should (equal (earwig--choice-marked earwig--choice) '(2)))
+        (earwig-run-command "toggle 2 and 3")
+        (should (equal (earwig--choice-marked earwig--choice) '(3)))
+        (earwig-run-command "check all")
+        (should (equal (sort (copy-sequence (earwig--choice-marked earwig--choice)) #'<) '(1 2 3)))
+        (earwig-run-command "clear choices")
+        (should-not (earwig--choice-marked earwig--choice))
+        ;; "clear selection" is the region's, not the list's
+        (earwig-run-command "check 1")
+        (earwig-run-command "clear selection")
+        (should (equal (earwig--choice-marked earwig--choice) '(1)))
+        (earwig-run-command "choose none")
         (should-error (earwig-choose-done) :type 'user-error)
         (earwig-run-command "choose all")
         (earwig-run-command "done")
@@ -532,6 +550,55 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
           (should (equal (earwig--process-text "We had to cancel." (current-buffer) 1)
                          "We had to cancel.")))))))
 
+(ert-deftest earwig-test-wake-word-in-dictation ()
+  "A wake word in dictation isn't dictated, nor what's after it.
+That's a command, run once the dictation before it is in."
+  (let ((earwig-wake-word-commands t)
+        (earwig-wake-words '("zelda"))
+        (earwig--mode 'dictate)
+        (earwig-flash nil)
+        (sentence-end-double-space nil)
+        (messages nil))
+    (cl-letf (((symbol-function 'message)
+               (lambda (format &rest args)
+                 (when format (push (apply #'format-message format args) messages))))
+              ((symbol-function 'run-at-time)
+               (lambda (_time _repeat function &rest args) (apply function args))))
+      ;; Not a command: neither run nor dictated
+      (should (equal (earwig-test-buffer "|" #'text-mode
+                       (earwig--insert-transcription
+                        "We should stop for. Dinner on the way. Zelda John last sentence."
+                        (point-marker)))
+                     "We should stop for. Dinner on the way."))
+      (should (string-match-p "No voice command for \"john last sentence\"" (car messages)))
+      (should (equal (earwig-test-buffer "|" #'text-mode
+                       (earwig--insert-transcription "Zelda, John last sentence." (point-marker)))
+                     ""))
+      ;; A command runs after the dictation before it
+      (should (equal (earwig-test-buffer "|" #'text-mode
+                       (earwig--insert-transcription
+                        "We should stop for. Dinner on the way, Zelda, join last sentence."
+                        (point-marker)))
+                     "We should stop for dinner on the way."))
+      ;; After "literal", it's dictation
+      (should (equal (earwig-test-buffer "|" #'text-mode
+                       (earwig--insert-transcription "I call her literal Zelda, mostly."
+                                                     (point-marker)))
+                     "I call her Zelda, mostly."))
+      (should (equal (earwig-test-buffer "|" #'text-mode
+                       (earwig--insert-transcription
+                        "Literal Zelda sings. Zelda, join last sentence." (point-marker)))
+                     "Zelda sings."))
+      (should (equal (earwig--stream-woken-split "I call her literal Zelda.")
+                     '("I call her literal Zelda." . nil)))
+      (should (equal (earwig--stream-woken-split "Literal Zelda, Zelda, go to top.")
+                     '("Literal Zelda." . "go to top.")))
+      ;; Off, it's dictation
+      (let ((earwig-wake-word-commands nil))
+        (should (equal (earwig-test-buffer "|" #'text-mode
+                         (earwig--insert-transcription "Zelda sings." (point-marker)))
+                       "Zelda sings."))))))
+
 (ert-deftest earwig-test-provisional-command-text ()
   (let ((earwig-command-icon ">")
         (earwig-provisional-chain-mark nil))
@@ -889,13 +956,17 @@ Can’t parse number \"lots\": \"lots\" is no number")))))
                  "Moon base")))
 
 (ert-deftest earwig-test-last-sentence ()
-  "The sentence point ends, or is just before the period of, counts whole.
-One point is inside doesn't: the last and the next are the ones around it."
+  "The sentence point ends, after its period, counts whole.
+One point is inside doesn't, also just before its period: the last and
+the next are the ones around it."
   (let ((sentence-end-double-space nil))
-    (dolist (text '("One two. Three four|." "One two. Three four.|"))
+    (dolist (text '("One two. Three four.|" "One two. \"Three four.|\""))
       (should (equal (earwig-test-command text #'fundamental-mode "delete last sentence")
                      "One two.")))
-    (should (equal (earwig-test-command "One two. Three four|. Five." #'fundamental-mode
+    (should (equal (earwig-test-command "One two. Three four|." #'fundamental-mode
+                                        "delete last sentence")
+                   "Three four."))
+    (should (equal (earwig-test-command "One two. Three four.| Five." #'fundamental-mode
                                         "delete last two sentences")
                    "Five."))
     (should (equal (earwig-test-command "One two. Three| four. Five six." #'fundamental-mode
@@ -931,7 +1002,7 @@ One point is inside doesn't: the last and the next are the ones around it."
   (let ((sentence-end-double-space nil)
         (earwig--last-dictation nil)
         range)
-    (earwig-test-buffer "One two. Three four. Five six|." #'fundamental-mode
+    (earwig-test-buffer "One two. Three four. Five six.| Seven." #'fundamental-mode
       (setq range (earwig-part-range "Last two sentences")))
     (should (equal range '(10 . 31)))
     ;; Counts of more than one word, in parts, and decimals
@@ -1258,21 +1329,33 @@ Who pays?
       (insert (earwig--process-text dictation (current-buffer) (point))))))
 
 (ert-deftest earwig-test-rewrite-sentence-end ()
-  "From the middle of a sentence to its end, \"rewrite\" keeps its period."
+  "\"rewrite\" deletes what \"delete\" does, the period that ends it too."
   (let ((text "And this is the other one behind it. This second sentence here.|"))
     ;; "that sentence" is the one with "other", not the one at the cursor
     (should (equal (earwig-test-rewrite-dictate
-                    text "rewrite from other through the end of that sentence" "first thing.")
+                    text "rewrite from other through the end of that sentence" "first thing period")
                    "And this is the first thing. This second sentence here."))
-    ;; A question mark dictated takes the period's place
     (should (equal (earwig-test-rewrite-dictate
-                    text "rewrite from other through the end of that sentence" "first thing?")
+                    text "rewrite from other through the end of that sentence"
+                    "first thing question mark")
                    "And this is the first thing? This second sentence here."))
-    ;; "delete" takes the period too
+    ;; As "delete"
     (should (equal (let ((sentence-end-double-space nil))
                      (earwig-test-command text #'text-mode
                                           "delete from other through the end of that sentence"))
                    "And this is the This second sentence here.")))
+  ;; The rest of a sentence goes with its period, as "rewrite from" does
+  (should (equal (earwig-test-rewrite-dictate "Alex would |rather rent a boat. Maybe we can do both."
+                                              "rewrite the rest of the sentence"
+                                              "prefer a canoe period")
+                 "Alex would prefer a canoe. Maybe we can do both."))
+  (should (equal (earwig-test-rewrite-dictate "This is a first sentence.| This is a second sentence."
+                                              "rewrite from first" "great idea period")
+                 "This is a great idea. This is a second sentence."))
+  ;; A target that stops short of the period leaves it
+  (should (equal (earwig-test-rewrite-dictate "Alex would |rather rent a boat. Maybe we can do both."
+                                              "rewrite until boat" "Prefer a canoe.")
+                 "Alex would prefer a canoe. Maybe we can do both."))
   ;; A whole sentence goes with its period, to be dictated with one
   (should (equal (earwig-test-rewrite-dictate "First one. Second |one here. Third."
                                               "rewrite this sentence" "Replaced.")
@@ -1280,6 +1363,73 @@ Who pays?
   (should (equal (earwig-test-rewrite-dictate "First one. |Second one here. Third."
                                               "rewrite the rest of the sentence" "Replaced.")
                  "First one. Replaced. Third.")))
+
+(ert-deftest earwig-test-rewrite-back-to ()
+  "\"rewrite back to\" deletes as backspace would, and dictation starts."
+  (let ((earwig-flash nil)
+        (sentence-end-double-space nil))
+    (should (equal (earwig-test-buffer "This is a simple sentence.| There's more." #'text-mode
+                     (let ((inhibit-message t)
+                           (earwig--dictate-after-command nil))
+                       (earwig-run-command "rewrite back to simple")
+                       (should earwig--dictate-after-command))
+                     (insert "|"))
+                   "This is a | There's more."))
+    (should (equal (earwig-test-command "This is a simple sentence. |There's more." #'text-mode
+                                        "rewrite back to simple")
+                   "This is a There's more."))
+    (should (equal (earwig-test-command "This is a simple sentence. |There's more." #'text-mode
+                                        "rewrite back to the end of this is a")
+                   "This is aThere's more."))
+    ;; In a word, only what's before the cursor
+    (should (equal (earwig-test-command "This is a simple sen|tence." #'text-mode
+                                        "rewrite back to simple")
+                   "This is a tence."))
+    (should (equal (earwig-test-rewrite-dictate "This is a simple sentence.| There's more."
+                                                "rewrite back to simple" "great idea period")
+                   "This is a great idea. There's more."))
+    ;; Not "back to": the period stays, and dictation starts
+    (let ((earwig--dictate-after-command nil))
+      (earwig-test-command "One. Two three.|" #'text-mode "rewrite last word")
+      (should earwig--dictate-after-command))))
+
+(ert-deftest earwig-test-from-back ()
+  "\"from X\" alone is \"back to X\"; with \"to\" after it, a span."
+  (let ((earwig-flash nil)
+        (sentence-end-double-space nil))
+    (should (equal (earwig-test-command "This is a simple sentence.| There's more." #'text-mode
+                                        "rewrite from simple")
+                   "This is a  There's more."))
+    (should (equal (earwig-test-command "This is a simple sentence. |There's more." #'text-mode
+                                        "rewrite from simple")
+                   "This is a There's more."))
+    ;; The nearest before the cursor
+    (should (equal (earwig-test-command "Simple one. This is a simple sentence. |More." #'text-mode
+                                        "delete from simple")
+                   "Simple one. This is a More."))
+    (should (equal (earwig-test-command "This is a simple sentence. |More." #'text-mode
+                                        "rewrite from the end of simple")
+                   "This is a simpleMore."))
+    ;; Over the words "from simple" in the buffer; "the words" finds those
+    (should (equal (earwig-test-command "One from simple here. Two simple.|" #'text-mode
+                                        "rewrite from simple")
+                   "One from simple here. Two "))
+    (should (equal (earwig-test-command "One from simple here. Two simple.|" #'text-mode
+                                        "rewrite the words from simple")
+                   "One here. Two simple."))
+    ;; "to" after it makes a span: this copies from simple to the end of
+    ;; the paragraph, not the text from simple to the cursor to its end
+    (should (equal (earwig-test-buffer "Alpha simple beta.\n\nGamma |delta.\n" #'text-mode
+                     (let ((inhibit-message t)
+                           (kill-ring nil))
+                       (earwig-run-command "copy from simple to the end of the paragraph")
+                       (should (equal (current-kill 0) "simple beta."))))
+                   "Alpha simple beta.\n\nGamma delta.\n"))
+    (should-not (earwig--from-back-clash-p '(earwig-target-from-back) '("from" "simple")))
+    (should (earwig--from-back-clash-p '(earwig-target-from-back)
+                                       '("move" "from" "simple" "to" "the" "end")))
+    (should-not (earwig--from-back-clash-p '(earwig-target-span-from)
+                                           '("move" "from" "simple" "to" "the" "end")))))
 
 (ert-deftest earwig-test-from-here ()
   "\"here\", \"back to\", \"until\" and \"the rest of\" go from the cursor."
@@ -1295,6 +1445,22 @@ Who pays?
                    "Once in a while a sentence will be in the middle of anything."))
     (should (equal (earwig-test-command text #'text-mode "delete up to the end of the sentence")
                    "Once in a while a sentence will be in the middle of"))
+    ;; "to", "till" and "til" as "until"
+    (should (equal (earwig-test-command text #'text-mode "delete to the end of the sentence")
+                   "Once in a while a sentence will be in the middle of"))
+    (should (equal (earwig-test-command text #'text-mode "delete to end of sentence")
+                   "Once in a while a sentence will be in the middle of"))
+    (should (equal (earwig-test-command text #'text-mode "delete till mean")
+                   "Once in a while a sentence will be in the middle of anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete til the word mean")
+                   "Once in a while a sentence will be in the middle of anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete to the word mean")
+                   "Once in a while a sentence will be in the middle of anything."))
+    (should (equal (earwig-test-command text #'text-mode "delete while till middle")
+                   "Once in a of paragraphs that don't mean anything."))
+    ;; "to" before words alone is words: many phrases start with it
+    (should (equal (earwig-test-command "Things |to do today." #'text-mode "delete to do")
+                   "Things today."))
     (should (equal (earwig-test-command text #'text-mode "delete rest of sentence")
                    "Once in a while a sentence will be in the middle of"))
     (should (equal (earwig-test-command text #'text-mode "delete back to the start of the sentence")
@@ -1326,6 +1492,216 @@ Who pays?
                     (earwig-cmd-edit 'delete (car (earwig--parse-rule 'earwig-target
                                                                       "the rest of the sentence"))))
                   :type 'user-error)))
+
+(defconst earwig-test-go-to-org "* Plans
+Intro with budget.
+- ap|ple
+- banana
+  - banana split
+- cherry
+See [[https://a.example][first]] and [[https://b.example][second]].
+** Budget review
+Body.
+* Notes
+Last.
+"
+  "An Org buffer for \"go to\" and \"next one\"; point is at |.")
+
+(ert-deftest earwig-test-go-to ()
+  "\"go to PART\" goes to its start, and \"next one\" steps on from it."
+  (let ((inhibit-message t)
+        (earwig-flash nil))
+    (earwig-test-buffer earwig-test-go-to-org #'org-mode
+      (let ((start (point)))
+        (earwig-run-command "go to the next heading")
+        (should (looking-at-p "Budget review"))
+        (earwig-run-command "next one")
+        (should (looking-at-p "Notes$"))
+        (earwig-run-command "previous one")
+        (should (looking-at-p "Budget review"))
+        (earwig-run-command "go back")
+        (should (looking-at-p "Notes$"))
+        (goto-char start)
+        (earwig-run-command "go to the heading with budget")
+        (should (looking-at-p "Budget review"))
+        (goto-char start)
+        (earwig-run-command "go to the last item of this list")
+        (should (looking-at-p "- cherry"))
+        (earwig-run-command "previous one")
+        (should (looking-at-p "  - banana split"))
+        (goto-char start)
+        (earwig-run-command "go to next link")
+        (should (looking-at-p "\\[\\[https://a"))
+        (earwig-run-command "next one")
+        (should (looking-at-p "\\[\\[https://b"))
+        ;; The end of a unit, and on to the end of the next
+        (goto-char start)
+        (earwig-run-command "go to the end of the next heading")
+        (should (looking-back "Budget review" (line-beginning-position)))
+        (earwig-run-command "next one")
+        (should (looking-back "Notes" (line-beginning-position)))
+        ;; "go before" and "select" step by unit too
+        (goto-char start)
+        (earwig-run-command "go before the next item")
+        (should (looking-at-p "- banana$"))
+        (earwig-run-command "next one")
+        (should (looking-at-p "  - banana split"))
+        (goto-char start)
+        (transient-mark-mode 1)
+        (earwig-run-command "select the next heading")
+        (earwig-run-command "next one")
+        (should (equal (buffer-substring (region-beginning) (region-end)) "Notes"))
+        (deactivate-mark)
+        ;; "go to line" waits for its number, and "go to heading" picks one
+        (goto-char start)
+        (earwig-run-command "go to line")
+        (should (= (point) start))
+        (should-not (earwig-commands-complete-p "go to line"))
+        (should (eq (car (earwig-find-command "go to heading")) 'earwig-say-goto-heading))
+        (should (eq (car (earwig-find-command "go to heading budget")) 'earwig-say-goto-heading))
+        (earwig-run-command "go to the line")
+        (should (bolp))
+        ;; Not to words alone
+        (should-not (earwig-find-command "go to budget"))))))
+
+(ert-deftest earwig-test-this-list ()
+  "\"this list\" is the list point is in, at the level of its item."
+  (let ((inhibit-message t)
+        (earwig-flash nil))
+    (should (equal (earwig-test-command "Fruit:\n- apple\n- ban|ana\n  - split\n- cherry\n\nAfter.\n"
+                                        #'org-mode "delete the first item of this list")
+                   "Fruit:\n- banana\n  - split\n- cherry\n\nAfter.\n"))
+    (should (equal (earwig-test-command "- apple\n- banana\n  - sp|lit\n  - sundae\n- cherry\n"
+                                        #'org-mode "delete the last item of the list")
+                   "- apple\n- banana\n  - split\n- cherry\n"))
+    (should-error (earwig-test-buffer "No |list here." #'text-mode
+                    (earwig-cmd-edit 'delete (car (earwig--parse-rule 'earwig-target "this list"))))
+                  :type 'user-error)))
+
+(ert-deftest earwig-test-deselect ()
+  "\"deselect\", \"unselect\" and \"clear selection\" deactivate the region."
+  (let ((inhibit-message t))
+    (earwig-test-buffer "One two three|" #'text-mode
+      (transient-mark-mode 1)
+      (dolist (said '("deselect" "unselect" "clear selection" "clear the selection"))
+        (earwig-run-command "select last word")
+        (should (region-active-p))
+        (earwig-run-command said)
+        (should-not (region-active-p))
+        (should (= (point) 14)))
+      ;; Nothing selected, nothing to do, and the chain goes on
+      (earwig-run-command "deselect and then go to top")
+      (should (bobp)))))
+
+(ert-deftest earwig-test-revert ()
+  "\"revert buffer\" and \"reload\" revert, Emacs asking first with unsaved changes."
+  (let ((inhibit-message t)
+        (file (make-temp-file "earwig-test-revert" nil ".txt" "On disk.\n"))
+        asked answer)
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (unwind-protect
+              (cl-letf (((symbol-function 'yes-or-no-p)
+                         (lambda (prompt) (setq asked prompt) answer)))
+                ;; Changed on disk, unmodified here: no asking
+                (with-temp-file file (insert "Changed on disk.\n"))
+                (earwig-run-command "reload")
+                (should (equal (buffer-string) "Changed on disk.\n"))
+                (should-not asked)
+                ;; Unsaved changes: Emacs asks
+                (goto-char (point-max))
+                (insert "Unsaved.\n")
+                (setq answer nil)
+                (earwig-run-command "revert buffer")
+                (should (string-prefix-p "Discard edits" asked))
+                (should (equal (buffer-string) "Changed on disk.\nUnsaved.\n"))
+                (setq answer t asked nil)
+                (earwig-run-command "revert the file")
+                (should asked)
+                (should (equal (buffer-string) "Changed on disk.\n"))
+                (should-not (buffer-modified-p)))
+            (set-buffer-modified-p nil)
+            (kill-buffer)))
+      (delete-file file))))
+
+(defconst earwig-test-checkboxes "* Tasks [0/3]
+- [ ] parent [0/2]
+  - [ ] a
+  - [ ] b
+- [X] done
+- [ ] buy milk
+- plain
+"
+  "An Org buffer with checkboxes.")
+
+(ert-deftest earwig-test-checkboxes ()
+  "\"check\", \"uncheck\" and \"toggle\" the checkboxes of a target."
+  (let ((inhibit-message t)
+        (earwig-flash nil))
+    ;; Words: the item they're in
+    (should (string-match-p "^- \\[X\\] buy milk$"
+                            (earwig-test-command earwig-test-checkboxes #'org-mode "check milk")))
+    (should (string-match-p "^- \\[X\\] buy milk$"
+                            (earwig-test-command earwig-test-checkboxes #'org-mode
+                                                 "check off the item with milk")))
+    (should (string-match-p "^- \\[ \\] done$"
+                            (earwig-test-command earwig-test-checkboxes #'org-mode
+                                                 "uncheck the checkbox with done")))
+    ;; An item takes its sub-items with it, and Org updates the cookies
+    (should (equal (earwig-test-command earwig-test-checkboxes #'org-mode
+                                        "check the item with parent")
+                   "* Tasks [2/3]
+- [X] parent [2/2]
+  - [X] a
+  - [X] b
+- [X] done
+- [ ] buy milk
+- plain
+"))
+    ;; A sub-item alone: Org marks its parent partly done
+    (should (string-match-p "^- \\[-\\] parent \\[1/2\\]$"
+                            (earwig-test-command earwig-test-checkboxes #'org-mode "check a")))
+    ;; Toggle: as the first is not
+    (should (string-match-p "^- \\[ \\] done$"
+                            (earwig-test-command earwig-test-checkboxes #'org-mode "toggle done")))
+    (should (equal (earwig-test-command earwig-test-checkboxes #'org-mode "toggle this section")
+                   "* Tasks [3/3]
+- [X] parent [2/2]
+  - [X] a
+  - [X] b
+- [X] done
+- [X] buy milk
+- plain
+"))
+    (should (string-match-p "\\`\\* Tasks \\[0/3\\]\n- \\[ \\] parent"
+                            (earwig-test-command earwig-test-checkboxes #'org-mode
+                                                 "uncheck every checkbox")))
+    ;; The item at point, without a target
+    (should (string-match-p "^- \\[X\\] buy milk$"
+                            (earwig-test-command (string-replace "buy milk" "buy| milk"
+                                                                 earwig-test-checkboxes)
+                                                 #'org-mode "check")))
+    ;; No checkbox there
+    (should (equal (earwig-test-command earwig-test-checkboxes #'org-mode "check plain")
+                   earwig-test-checkboxes))
+    ;; Markdown, and the [-] of Org's partly done; "every" toggles each
+    (should (equal (earwig-test-command "- [ ] one\n- [x] two\n- [-] three\n" #'text-mode
+                                        "toggle every checkbox")
+                   "- [x] one\n- [ ] two\n- [x] three\n"))
+    (should (equal (earwig-test-command "- [ ] one\n- [x] two\n" #'text-mode "uncheck two")
+                   "- [ ] one\n- [ ] two\n"))
+    ;; "check 2" and "check all" are a list's to choose from, while one's open
+    (earwig-test-buffer "- [ ] one\n- [ ] two\n" #'text-mode
+      (let ((buffer (current-buffer)))
+        (earwig-choose "Pick" '("a" "b") #'ignore :multiple t)
+        (unwind-protect
+            (progn
+              (earwig-run-command "check all")
+              (should (equal (length (earwig--choice-marked earwig--choice)) 2)))
+          (earwig-choose-close t))
+        (should (equal (with-current-buffer buffer (buffer-string))
+                       "- [ ] one\n- [ ] two\n"))
+        (set-buffer buffer)))))
 
 (ert-deftest earwig-test-continue-at-without-the ()
   (should (equal (earwig-find-command "continue at end") '(earwig-say-continue-at "end")))
@@ -1387,6 +1763,16 @@ Who pays?
     (should (equal (earwig-test-command "A dog the big one barks.|" #'text-mode
                                         "wrap the big one in commas")
                    "A dog, the big one, barks."))
+    ;; A quote or bracket it has one of goes in with it
+    (should (equal (earwig-test-command "The small one has a \"fireplace\"|" #'text-mode
+                                        "wrap last two words in parentheses")
+                   "The small one has (a \"fireplace\")"))
+    (should (equal (earwig-test-command "It has a “fireplace.” Nice.|" #'text-mode
+                                        "wrap a fireplace in parentheses")
+                   "It has (a “fireplace.”) Nice."))
+    (should (equal (earwig-test-command "He said \"go now\" loudly.|" #'text-mode
+                                        "wrap from go through loudly in parentheses")
+                   "He said (\"go now\" loudly)."))
     (should (equal (earwig-test-command "f(a, (b c), d)|" #'text-mode "unwrap b")
                    "f(a, b c, d)"))
     (should (equal (earwig-test-command "Say 'go' but don't.|" #'text-mode "unwrap go")
@@ -1551,6 +1937,7 @@ must ask for dictation to start."
                    ("add to this sentence" . "Sentence one. Sentence two|. Sentence three.")
                    ("continue last sentence" . "Sentence one|. Sentence two. Sentence three.")
                    ("continue previous sentence" . "Sentence one|. Sentence two. Sentence three.")
+                   ("continued previous sentence" . "Sentence one|. Sentence two. Sentence three.")
                    ("continue next sentence" . "Sentence one. Sentence two. Sentence three|.")
                    ("continue the last sentence of this paragraph"
                     . "Sentence one. Sentence two. Sentence three|.")
@@ -4552,14 +4939,13 @@ speech, still shows, before the command's mark."
 
 (defun earwig-test-tutorial-run (file steps)
   "Return (TEXT . REGION) after STEPS in a fresh copy of the practice FILE.
-FILE nil is an empty Org buffer, as notes.org.  Point starts at the end.
+FILE nil is notes.org.  Point starts at the end.
 A step starting with \"> \" is dictated there, the others are commands."
   (let ((inhibit-message t)
         (earwig-flash nil)
         (transient-mark-mode t))
     (with-temp-buffer
-      (when file
-        (insert-file-contents (expand-file-name file earwig-test-tutorial-directory)))
+      (insert-file-contents (expand-file-name (or file "notes.org") earwig-test-tutorial-directory))
       (if (and file (string-suffix-p ".md" file)) (markdown-mode) (org-mode))
       (setq-local sentence-end-double-space nil)
       (goto-char (point-max))
@@ -4590,6 +4976,8 @@ A step starting with \"> \" is dictated there, the others are commands."
     (nil ("> We should stop for." "> Dinner on the way." "join last sentence")
          "We should stop for dinner on the way.")
     (nil ("> I think so." "> Then we go." "join last sentence with comma") "I think so, then we go.")
+    (nil ("> We should rent a boat on Sunday." "rewrite from boat" "> Canoe on Saturday.")
+         "We should rent a canoe on Saturday.")
     (nil ("> New heading. Weekend at the lake. We leave on Friday." "> New subheading. Packing."
           "> New item, sleeping bags." "> New item, sunscreen." "> New sub item, the strong one."
           "> New heading. Food." "> New checkbox, bread." "> New checkbox, cheese.")
@@ -4614,8 +5002,8 @@ We leave on Friday.
     ;; Lesson 7
     ("practice.org" ("go after hours" "select this sentence") nil "The drive takes about three hours.")
     ("practice.org" ("go after hours" "select next sentence") nil "We should stop for dinner on the way.")
-    ("practice.org" ("go after hours" "select last two sentences")
-     nil "We leave on Friday after work. The drive takes about three hours.")
+    ("practice.org" ("go after hours" "select last sentence")
+     nil "We leave on Friday after work.")
     ("practice.org" ("go after hours" "select the third word") nil "takes")
     ("practice.org" ("go after hours" "select this paragraph")
      nil "We leave on Friday after work. The drive takes about three hours. We should stop for dinner on the way.")
@@ -4643,18 +5031,36 @@ Sam wants to go hiking on Saturday. Alex would rather rent a boat. Maybe we can 
      nil "Alex would rather rent a boat.")
     ("practice.org" ("delete every checkbox with cheese") "- [ ] Bread\n- [ ] Apples")
     ("practice.org" ("select the third item of the section with packing") nil "- Rain jackets")
+    ("practice.org" ("check the item with cheese") "- [ ] Bread\n- [X] Cheese\n")
+    ("practice.org" ("toggle bread") "- [X] Bread\n- [ ] Cheese\n")
+    ("practice.org" ("check every checkbox in the section with food")
+     "- [X] Bread\n- [X] Cheese\n- [X] Apples\n- [X] Marshmallows\n")
+    ("practice.org" ("check every checkbox in the section with food" "uncheck all")
+     "- [ ] Bread\n- [ ] Cheese\n- [ ] Apples\n- [ ] Marshmallows\n")
     ("practice.org" ("capitalize each of hiking boat and dinner")
      "stop for Dinner on the way.\n\nSam wants to go Hiking on Saturday. Alex would rather rent a Boat.")
     ;; Lesson 9
     ("practice.org" ("delete from rather through boat") "Alex would. Maybe we can do both.")
-    ("practice.org" ("go before rather" "rewrite the rest of the sentence" "> prefer a canoe")
+    ("practice.org" ("go before rather" "rewrite the rest of the sentence" "> prefer a canoe period")
      "Alex would prefer a canoe. Maybe we can do both.")
     ("practice.org" ("go before rather" "delete until boat") "Alex would. Maybe we can do both.")
+    ("practice.org" ("go before rather" "delete till boat") "Alex would. Maybe we can do both.")
+    ("practice.org" ("go before rather" "rewrite until boat" "> prefer a canoe")
+     "Alex would prefer a canoe. Maybe we can do both.")
+    ("practice.org" ("delete to go") "Sam wants hiking on Saturday.")
     ("practice.org" ("go before rather" "delete back to the start of the sentence")
      "Saturday. Rather rent a boat. Maybe")
     ("practice.org" ("go before rather" "select from Sam through boat")
      nil "Sam wants to go hiking on Saturday. Alex would rather rent a boat")
     ;; Lesson 10
+    ("practice.org" ("go to the heading with food" "select this heading") nil "Food")
+    ("practice.org" ("go after hours" "go to the next link" "select this link")
+     nil "[[https://example.com/cabins][cabin booking page]]")
+    ("practice.org" ("go after jackets" "go to the last item of this list" "select this item")
+     nil "- Coffee")
+    ("practice.org" ("go after hours" "go to the next heading" "next one" "next one" "previous one"
+                     "select this heading")
+     nil "Food")
     ("practice.org" ("go after hours" "continue" "> or four with traffic")
      "about three hours or four with traffic. We should")
     ;; Lesson 11
@@ -4668,7 +5074,9 @@ Sam wants to go hiking on Saturday. Alex would rather rent a boat. Maybe we can 
      "Honestly, the drive takes")
     ("practice.org" ("go to bottom" "rewrite last sentence" "> It sleeps four." "go back")
      "lists two cabins. It sleeps four.\n")
-    ("practice.org" ("go before would" "rewrite the rest of the sentence" "> wants to fish")
+    ("practice.org" ("go after boat" "rewrite from rent" "> take the canoe")
+     "Alex would rather take the canoe. Maybe")
+    ("practice.org" ("go before would" "rewrite the rest of the sentence" "> wants to fish period")
      "Alex wants to fish. Maybe")
     ("practice.org" ("go into the heading with food" "> New checkbox, pasta." "go back")
      "- [ ] Marshmallows\n- [ ] Pasta\n* Open questions")
@@ -4800,7 +5208,8 @@ has TEXT in it, unless it's nil, and REGION is selected, if given.")
           (earwig-tutorial)
           (should (equal (buffer-name) "notes.org"))
           (should (derived-mode-p 'org-mode))
-          (should (equal (buffer-string) ""))
+          (should (string-prefix-p "# Use this buffer for tutorial parts 1 & 2" (buffer-string)))
+          (should (eobp))
           (should (equal (mapcar #'buffer-name earwig-tutorial--buffers)
                          '("practice.md" "practice.org" "notes.org")))
           (should (equal (window-buffer (window-left (selected-window)))
@@ -4820,6 +5229,13 @@ has TEXT in it, unless it's nil, and REGION is selected, if given.")
             (should-not sentence-end-double-space)
             (should (derived-mode-p 'org-mode))
             (erase-buffer))
+          (with-current-buffer "notes.org"
+            (insert "Some notes.")
+            (goto-char (point-min))
+            (earwig-tutorial-reset)
+            (should (string-prefix-p "# Use this buffer" (buffer-string)))
+            (should-not (string-search "Some notes." (buffer-string)))
+            (should (eobp)))
           (with-temp-buffer
             (should-error (earwig-tutorial-reset) :type 'user-error))
           (setq first earwig-tutorial--directory)
@@ -4877,6 +5293,49 @@ has TEXT in it, unless it's nil, and REGION is selected, if given.")
   ;; Words that aren't a form of a command word stay
   (should (equal (earwig--command-base-forms "hello there") "hello there"))
   (should (null (earwig-find-command "stopped"))))
+
+(ert-deftest earwig-test-command-words-run-together ()
+  "Two words of a command heard as one read as the two."
+  (should (equal (earwig--command-base-forms "deletelast word") "delete last word"))
+  (should (eq (car (earwig-find-command "deletelast word")) 'earwig-say-edit))
+  (should (eq (car (earwig-find-command "Selectlast sentence.")) 'earwig-say-edit))
+  ;; A word that isn't two command words stays
+  (should (equal (earwig--command-base-forms "hellothere") "hellothere"))
+  ;; Only when it doesn't read as said
+  (should (equal (earwig-target-spec (nth 2 (earwig-find-command "select deletelast")))
+                 '(words "deletelast"))))
+
+(ert-deftest earwig-test-command-word-fixes-user-commands ()
+  "Verb forms and words run together are fixed for your own commands too."
+  (earwig-test-with-rules (earwig-test-write earwig-test-web-search earwig-test-cancel-timer
+                                             earwig-test-done)
+    (phony-defun earwig-test-write ("write" (? "it") "down")
+      (ignore))
+    (phony-defun earwig-test-web-search ("web" (| "search" "lookup") (query earwig-text))
+      query)
+    (phony-defun earwig-test-cancel-timer ("cancel" "timer")
+      (ignore))
+    (phony-defun earwig-test-done "done"
+      (ignore))
+    ;; Irregular forms of your own verbs
+    (should (equal (earwig-find-command "Wrote it down.") '(earwig-test-write)))
+    (should (equal (earwig-find-command "written down") '(earwig-test-write)))
+    ;; A doubled l, as British spelling has it
+    (should (equal (earwig-find-command "cancelled timer") '(earwig-test-cancel-timer)))
+    ;; Your words run together
+    (should (equal (earwig-find-command "websearch for owls") '(earwig-test-web-search "for owls")))
+    ;; A word that's a command of its own isn't another's form
+    (should (equal (earwig-find-command "done") '(earwig-test-done))))
+  ;; An irregular form only counts for a verb a command has
+  (should (equal (earwig--command-base-forms "wrote it down") "wrote it down")))
+
+(ert-deftest earwig-test-stream-woken-split-other-wake-word ()
+  "A wake word other than \"Zelda\", heard as something like it, is dropped too."
+  (let ((earwig-wake-words '("hey jarvis")))
+    (should (equal (earwig--stream-woken-split "This is a test, hay Jarvis go to top.")
+                   '("This is a test." . "go to top.")))
+    (should (equal (earwig--stream-woken-split "This is a test, Zelda go to top.")
+                   '("This is a test, Zelda" . "go to top.")))))
 
 (ert-deftest earwig-test-word-stems ()
   (should (member "stop" (earwig--word-stems "stopped")))

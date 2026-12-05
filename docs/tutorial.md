@@ -39,7 +39,7 @@ The [README](../README.md) covers installing and setting up Earwig, and the [man
 
 1. **Check the setup.** Run `M-x earwig-check-setup` until everything is ✓.
 2. **Turn Earwig on.** The tutorial is written for hands-free mode, `M-x earwig-listen-mode`, which needs [Pincer](https://github.com/thndrbrrr/earwig-pincer). Without it, `M-x earwig-mode` and the keys do the same: see [Without Pincer](#without-pincer) below.
-3. **Start the tutorial.** `M-x earwig-tutorial` shows this guide on the left, read-only, and an empty `notes.org` on the right to dictate into. It also opens `practice.org` and `practice.md`, the practice text for later lessons. They're fresh copies in a temporary directory, so nothing you do to them matters, and running `M-x earwig-tutorial` again starts over with new ones. Reading this on GitHub? Copy [practice.org](tutorial/practice.org) and [practice.md](tutorial/practice.md) somewhere to practise on.
+3. **Start the tutorial.** `M-x earwig-tutorial` shows this guide on the left, read-only, and `notes.org` on the right to dictate into, empty but for a comment on what it's for. It also opens `practice.org` and `practice.md`, the practice text for later lessons. They're fresh copies in a temporary directory, so nothing you do to them matters, and running `M-x earwig-tutorial` again starts over with new ones. Reading this on GitHub? Copy [practice.org](tutorial/practice.org) and [practice.md](tutorial/practice.md) somewhere to practise on.
 
 ### How to read the exercises
 
@@ -72,7 +72,7 @@ Hands-free mode needs Pincer. With the keys only, read each lesson like this (on
 
 ### Lesson 1: Your first words
 
-You're in `notes.org`, the empty buffer on the right.
+You're in `notes.org`, the buffer on the right, with the cursor below its comment.
 
 **Say:**
 
@@ -167,6 +167,18 @@ We leave on Friday.
 We leave on Friday after work.
 ```
 
+**Redoing the end of what you said.** Changed your mind about the last few words? Go back to the word where it went wrong, and say it again from there:
+
+> We should rent a boat on Sunday. *(pause)*
+> Zelda, rewrite from boat. *(pause)*
+> canoe on Saturday
+
+```org
+We should rent a canoe on Saturday.
+```
+
+"rewrite from WORDS" deletes from the last place you said WORDS up to the cursor, period and all, and you go on dictating in its place: no need to count words. Earwig fits what you say in, without a capital, and the period comes back. "Zelda, rewrite back to boat" does the same, and outside dictation either starts dictation. To redo the whole sentence, "Zelda, rewrite last sentence".
+
 **A sentence a pause split in two.** Pausing to think in mid-sentence ends a sentence there. Mend it:
 
 > We should stop for. *(pause)*
@@ -181,7 +193,7 @@ We should stop for dinner on the way.
 
 **Changed your mind halfway through a command?** End it with "cancel" or "never mind", and nothing runs: "Zelda, delete last three words, never mind".
 
-**Remember:** "scratch that", "delete last N words", "join last sentence", "join last N sentences", "undo". Manual: [Commands while dictating](manual.md#commands-while-dictating).
+**Remember:** "scratch that", "delete last N words", "rewrite from WORDS", "join last sentence", "join last N sentences", "undo". Manual: [Commands while dictating](manual.md#commands-while-dictating).
 
 ### Lesson 4: Commands on their own
 
@@ -248,7 +260,7 @@ We leave on Friday.
 
 ## Part 3: A verb and a target
 
-From here on, most exercises are in `practice.org`. Switch to it: click in the window on the right and `C-x b practice.org RET`. It holds this plan:
+From here on, most exercises are in `practice.org`. Switch to it: click in the window on the right and `C-x C-f practice.org RET`. It holds this plan:
 
 ```org
 #+TITLE: Weekend at the lake
@@ -316,6 +328,8 @@ The [[https://example.com/cabins][cabin booking page]] lists two cabins.
 
 **"that"** is the selection, or else what went in last: your last dictation, or what a command put in. "Zelda, select hiking", then "Zelda, uppercase that".
 
+**Deselect.** "Zelda, deselect" (or "unselect", or "clear selection") drops the selection and leaves the cursor where it is.
+
 **Remember:** verb + target; the target can be words you see. Manual: [Editing: a verb and a target](manual.md#editing-a-verb-and-a-target).
 
 ### Lesson 7: Units and counting
@@ -335,13 +349,13 @@ The cursor is now after `three hours`. **Say** each of these, and watch what's s
 |-----------------------------------------------|--------------------------------------------|
 | Zelda, select this sentence                   | `The drive takes about three hours.`       |
 | Zelda, select next sentence                   | `We should stop for dinner on the way.`    |
-| Zelda, select last two sentences              | `We leave on Friday after work. The drive takes about three hours.` |
+| Zelda, select last sentence                   | `We leave on Friday after work.`           |
 | Zelda, select the third word                  | `takes`, the third word of this sentence   |
 | Zelda, select this paragraph                  | the whole first paragraph                  |
 | Zelda, select this section                    | the heading `Plan` with both paragraphs    |
 | Zelda, select next heading                    | `Packing`                                  |
 
-- **"last" means just before the cursor**: the most common correction while you dictate. "the first word" is the first of this sentence.
+- **"last" means just before the cursor**: the most common correction while you dictate. The sentence the cursor is in, even right before its period, isn't the last one; right after the period, it is. "the first word" is the first of this sentence.
 - **Each unit counts in what it's in:** a word in its sentence, a sentence in its paragraph, an item in its list.
 
  Now into the list:
@@ -405,6 +419,25 @@ We leave on Friday after work. The drive takes about three hours.
 
 A section is a heading with everything under it, subheadings too. So "every item in the section with packing" includes the checkboxes under Food.
 
+**Checking things off.** "check", "uncheck" and "toggle" take a target too:
+
+> Zelda, check the item with cheese.
+
+```org
+** Food
+- [ ] Bread
+- [X] Cheese
+```
+
+| Say                                                  | You get                                    |
+|------------------------------------------------------|--------------------------------------------|
+| Zelda, toggle bread                                  | `- [X] Bread`: words are the item they're in |
+| Zelda, check every checkbox in the section with food | all four checked                           |
+| Zelda, uncheck all                                   | all of them unchecked again                |
+| Zelda, check                                         | the item the cursor is in                  |
+
+An item takes its sub-items with it, and Org keeps its `[2/4]` counters and the `[-]` of a half-done item up to date.
+
 **Remember:** "the UNIT with WORDS", and "PART of PART" as deep as you like. Manual: [Units, quantities and filters](manual.md#units-quantities-and-filters).
 
 ### Lesson 9: Spans
@@ -423,22 +456,27 @@ A span takes both ends with it, and the period stays. Undo it. Spans that start 
 
 > Zelda, go before rather. *(pause)*
 > Zelda, rewrite the rest of the sentence. *(pause)*
-> prefer a canoe *(pause)*
+> prefer a canoe period *(pause)*
 > Zelda, stop dictation.
 
 ```org
 Sam wants to go hiking on Saturday. Alex would prefer a canoe. Maybe we can do both.
 ```
 
+"rewrite" deletes what "delete" would, the period too, so say "period" where you want one: in the middle of a line, Earwig drops the period it heard in your voice, as it does wherever you dictate. A target that stops short of the period, as "until boat" does, leaves it there.
+
 Undo, say "Zelda, go before rather" again, and try these:
 
 | Say                                              | You get                                        |
 |--------------------------------------------------|------------------------------------------------|
-| Zelda, delete until boat                         | `Alex would. Maybe we can do both.`            |
+| Zelda, delete until boat (or "till boat")        | `Alex would. Maybe we can do both.`            |
+| Zelda, rewrite until boat, then say "prefer a canoe" | `Alex would prefer a canoe. Maybe we can do both.`: the period stayed |
 | Zelda, delete back to the start of the sentence  | `Rather rent a boat. Maybe we can do both.`    |
 | Zelda, select from Sam through boat              | selects `Sam wants … rent a boat`              |
 
-**Remember:** "A through B", "until X", "back to X", "the rest of the sentence". Manual: [Editing: a verb and a target](manual.md#editing-a-verb-and-a-target).
+"until", "till" and "to" all go on from the cursor. "to" wants a part of the buffer, as "to the end of the sentence", not words alone, as so many phrases start with "to": "Zelda, delete to go" deletes the words `to go`.
+
+**Remember:** "A through B", "until / till X", "to the end of X", "back to X" (or "from X"), "the rest of the sentence". Manual: [Editing: a verb and a target](manual.md#editing-a-verb-and-a-target).
 
 ---
 
@@ -448,18 +486,21 @@ Undo, say "Zelda, go before rather" again, and try these:
 
 "go" moves the cursor, with any target, and dictation goes where it goes.
 
-| Say                                              | Goes                                     |
-|--------------------------------------------------|------------------------------------------|
-| Zelda, go after hours                            | right after `hours`                      |
-| Zelda, go before boat                            | right before `boat`                      |
-| Zelda, go to the end of the paragraph with hiking | after `both.`                           |
-| Zelda, go to the start of the section with packing | before `* Packing`                     |
-| Zelda, go to line five                           | before `We leave on Friday`              |
-| Zelda, go back                                   | back to where you were before the last "go" |
+| Say                                                | Goes                                        |
+|----------------------------------------------------|---------------------------------------------|
+| Zelda, go after three hours                        | right after `three hours`                   |
+| Zelda, go before boat                              | right before `boat`                         |
+| Zelda, go to the end of the paragraph with hiking  | after `both.`                               |
+| Zelda, go to the start of the section with packing | before `* Packing`                          |
+| Zelda, go to the heading with food                 | before `Food`                               |
+| Zelda, go to the next link                         | before the cabin link, from above it        |
+| Zelda, go to the last item of this list            | from `Rain jackets`, before `- Coffee`      |
+| Zelda, go to line five                             | before `We leave on Friday`                 |
+| Zelda, go back                                     | back to where you were before the last "go" |
 
 **Say:**
 
-> Zelda, go after hours.
+> Zelda, go after three hours.
 > Zelda, dictation. *(pause)*
 > or four with traffic *(pause)*
 > Zelda, stop dictation.
@@ -470,9 +511,18 @@ We leave on Friday after work. The drive takes about three hours or four with tr
 
 Dictated before a period, the words go in before it, without a capital: Earwig fits what you say to where it goes.
 
-**Next one.** "Zelda, select cabin" selects the nearest `cabin`; "Zelda, next one" goes on to the next.
+"go to" goes to the start of a part of the buffer. "Zelda, go to line" on its own waits for the number, and "Zelda, go to heading" lets you pick one from a list.
 
-**Remember:** "go before / after / to the end of TARGET", "go back". Manual: [Moving and other editing](manual.md#moving-and-other-editing).
+**Next one.** "Zelda, select cabin" selects the nearest `cabin`; "Zelda, next one" goes on to the next. It steps through headings, items and links too. From the plan's first paragraph:
+
+> Zelda, go to the next heading. *(pause)*
+> Zelda, next one. *(pause)*
+> Zelda, next one. *(pause)*
+> Zelda, previous one.
+
+The cursor goes to `Packing`, `Food`, `Open questions`, and back to `Food`. With a filter it stays with it: after "go to the item with tent", "next one" is the next item with tent, and says so when there's none.
+
+**Remember:** "go before / after TARGET", "go to the next heading", "go to the end of TARGET", "next one", "go back". Manual: [Moving and other editing](manual.md#moving-and-other-editing).
 
 ### Lesson 11: Continuing and rewriting
 
@@ -480,7 +530,7 @@ Dictated before a period, the words go in before it, without a capital: Earwig f
 
 **Say:**
 
-> Zelda, go after hours.
+> Zelda, go after three hours.
 > Zelda, continue this sentence. *(pause)*
 > or four with traffic
 
@@ -505,7 +555,20 @@ That gives the same as in Lesson 10: "continue this sentence" goes to the end of
 The [[https://example.com/cabins][cabin booking page]] lists two cabins. It sleeps four.
 ```
 
-**Try also:** "Zelda, go before would", then "Zelda, rewrite the rest of the sentence", and say "wants to fish": `Alex wants to fish.`
+**Rewriting from a word.** "rewrite from WORDS", from [Lesson 3](#lesson-3-fixing-as-you-go), works anywhere, not only at the end of what you just said: it deletes from WORDS up to the cursor, so go to where the rewrite should end first.
+
+> Zelda, go after boat. *(pause)*
+> Zelda, rewrite from rent. *(pause)*
+> take the canoe *(pause)*
+> Zelda, stop dictation.
+
+```org
+Sam wants to go hiking on Saturday. Alex would rather take the canoe. Maybe we can do both.
+```
+
+The period after "boat" was after the cursor, so it stays: don't say one.
+
+**Try also:** "Zelda, go before would", then "Zelda, rewrite the rest of the sentence", and say "wants to fish period": `Alex wants to fish.`
 
 **Adding to another section and coming back:**
 
@@ -522,7 +585,7 @@ The [[https://example.com/cabins][cabin booking page]] lists two cabins. It slee
 - [ ] Pasta
 ```
 
-**Remember:** "continue TARGET", "rewrite TARGET", "go back". Manual: [Continuing somewhere else](manual.md#continuing-somewhere-else).
+**Remember:** "continue TARGET", "rewrite TARGET", "rewrite from WORDS", "go back". Manual: [Continuing somewhere else](manual.md#continuing-somewhere-else).
 
 ---
 
@@ -770,6 +833,7 @@ A few more for getting around Emacs, back in `practice.org`:
 | Zelda, go to bottom, then Zelda, mark done | `* DONE Book the cabin`                              |
 | Zelda, schedule for tomorrow              | adds `SCHEDULED:` with tomorrow's date to the entry   |
 | Zelda, save                               | saves the buffer                                      |
+| Zelda, revert buffer (or "reload")        | rereads the file, after Emacs asks if you've unsaved changes: here, the fresh practice text |
 | Zelda, other window                       | the other window                                      |
 | Zelda, run command org agenda             | any Emacs command, by name                            |
 
@@ -785,18 +849,19 @@ That's the tutorial. "Zelda, what can I say" lists everything, and the [manual](
 |-------------------------|--------------------------------------------------------------------------------------|
 | Dictating               | Zelda, dictation · Zelda, start dictation · Zelda, stop dictation                    |
 | Punctuation             | comma · period · question mark · colon · new paragraph · new line · literal …        |
-| Fixing as you go        | scratch that · delete last N words · join last sentence · undo · … never mind        |
-| Structure               | new heading · new subheading · new item · new sub item · new checkbox                |
-| Verbs                   | select · delete · cut · copy · capitalize · uppercase · lowercase · title case       |
+| Fixing as you go        | scratch that · delete last N words · rewrite from X · join last sentence · undo · … never mind |
+| Structure               | new heading · new subheading · new item · new sub item · new checkbox · check / uncheck / toggle X |
+| Verbs                   | select · delete · cut · copy · capitalize · uppercase · lowercase · title case · deselect |
 | Targets                 | that · WORDS · the word WORDS · this / next / last N / the third UNIT                |
 | Units                   | word · sentence · paragraph · line · heading · section · item · checkbox · link      |
 | Filters and nesting     | the item with WORDS · without · starting with · ending with · PART of PART · every   |
-| Spans                   | A through B · until X · back to X · the rest of the sentence                         |
-| Going                   | go before / after X · go to the end of X · go to top / bottom · go back · next one   |
+| Spans                   | A through B · until / till X · to the end of X · back to X · from X · the rest of the sentence |
+| Going                   | go before / after X · go to the next heading · go to the heading with X · go to the end of X · go to top / bottom · go back · next / previous one |
 | Continuing              | continue this sentence · continue last sentence · add to X · continue after X · continue where I left off · rewrite X |
 | Replacing               | replace A with B · … everywhere · … in PART · replace PART with B                    |
 | Formatting              | format bold / italic / underline / code / strike through / plain TARGET              |
 | Rearranging             | move X before / after / under Y · copy X under Y · swap A with B · duplicate X · wrap X in quotes |
 | Elsewhere               | new item under X · new heading after X · go into X                                   |
 | Chains                  | … and then … · that                                                                  |
+| Emacs                   | save · revert buffer · switch to X · other window · run command X                    |
 | Help                    | what can I say · fix command · choose N                                              |
