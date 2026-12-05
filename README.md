@@ -23,9 +23,16 @@ https://github.com/user-attachments/assets/c98e9aa4-047d-4ef0-beb1-6defd6b9202d
 
 ## What's new in 0.4.0
 
-Earwig is hands-free now: say "Zelda" and a command, or "Zelda, dictation" or "Zelda, continue" to dictate, without touching a key, and give a command in the middle of dictation without pausing first. [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program, listens for the wake word and records: the microphone stays open, so no word is cut at the start, and its voice activity detector tells your voice from music or a fan. And Earwig runs on Linux now.
+Earwig is hands-free now: say "Zelda" and a command, or "Zelda, dictation" or "Zelda, continue" to dictate, without touching a key, and give a command in the middle of dictation without pausing first. [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program, listens for the wake word and records: the microphone stays open, so no word is cut at the start, and its voice activity detector tells your voice from music or a fan.
 
-Also new: "continue" and "stop dictation" by voice, commands while dictating that run as soon as they're complete, "fix command" to teach Earwig a misheard command, choosing from a list by voice, dictation that stops by itself after a long silence, and a log of what Earwig hears and does (`earwig-log`).
+Also new:
+
+- **Linux:** Earwig runs on Linux now, as well as macOS, recording with Pincer or sox. The keys are F7, F8 and F9 there, in place of Cmd-d, Cmd-f and Cmd-e.
+- **A tutorial:** `M-x earwig-tutorial` teaches Earwig step by step, from your first dictated sentence to restructuring an outline without leaving dictation, in a frame of its own with buffers to practise on. The guide is also [here](docs/tutorial.md).
+- **New voice commands:** "continue" and "stop dictation"; "check", "uncheck" and "toggle" check off checkboxes ("check this item", "uncheck every checkbox in this section"); "go to PART" goes to its start ("go to the next heading"); "deselect" (or "clear selection") deactivates the region; "revert buffer" (or "reload") reverts the buffer from its file; and "fix command" teaches Earwig a misheard command.
+- **New ways to target text:** "here" is the word the cursor is in ("delete from here to however"); "back to TARGET", "from TARGET" and "until TARGET" go from the cursor back or on to it ("rewrite back to middle", "delete until the end of the paragraph"); "the rest of PART" goes to its end ("rewrite the rest of the sentence"); "this list" is the list the cursor is in; and "next one" and "previous one" step on by heading, item or whatever you went to last.
+- **Choosing from a list by voice**, and checking several items in it.
+- **Commands while dictating** that run as soon as they're complete, dictation that stops by itself after a long silence, and a log of what Earwig hears and does (`earwig-log`).
 
 If you're upgrading:
 
