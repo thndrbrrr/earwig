@@ -47,7 +47,7 @@ If you're upgrading:
 - **Streaming:** words appear while you talk and settle at each pause.
 - **Hands-free:** say "Zelda" and a command, or "Zelda, continue" to dictate, without touching a key. [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program, listens for the wake word on your computer.
 - **Tap or hold:** tap a key to start and stop, or hold the space bar to talk.
-- **No word cut, and no noise taken for speech:** Pincer records too. It keeps the microphone open, so a recording starts the moment you say the wake word or press a key, and its voice activity detector tells your voice from music or a fan. sox records when Pincer isn't installed.
+- **No word cut, and no noise taken for speech:** a recording starts the moment you say the wake word or press a key. The voice activity detector tells your voice from music or a fan.
 - **Voice commands** to select, delete, move, copy, swap, wrap, format and replace text by a verb and a target, to add headings and list items, and to get around Emacs.
 - **Easy targeting and navigating:** "the first word of every item in the section with risks", "the second through fourth items", "the paragraph with budget".
 - **Commands one after another**, with or without "and then": "select last sentence format bold".
@@ -127,7 +127,7 @@ Alternatively, clone the repository, add its directory to your `load-path`, and 
    git clone https://github.com/thndrbrrr/earwig-pincer ~/.local/share/earwig-pincer
    cd ~/.local/share/earwig-pincer
    uv sync
-   uv run earwig-pincer --download-models zelda   # the wake word's model, and the voice activity detector's
+   uv run earwig-pincer --download-models  # the wake word's model, and the voice activity detector's
    ```
 
    `earwig-recorder` is `auto`: Earwig records with Pincer when it finds the program of `earwig-pincer-command`, and with sox otherwise, so to record with sox, skip this step. Pincer runs while `earwig-mode` is on, so the microphone stays open (the orange dot on macOS); `M-x earwig-pincer-stop` closes it, and Earwig records with sox until `M-x earwig-pincer-start`. Without Pincer there's no hands-free mode: use the keys, and `(earwig-mode 1)` in place of `(earwig-listen-mode 1)` in the configuration. To always record with sox and keep Pincer for hands-free mode, `(setopt earwig-recorder 'sox)`. See [Recording through Pincer](docs/manual.md#recording-through-pincer).

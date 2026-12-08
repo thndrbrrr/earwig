@@ -279,6 +279,12 @@ Also in place of the wake word in provisional text of a command, see
 `earwig-mode-line-command'."
   :type 'string)
 
+(defcustom earwig-listening-icon "\u25b7"
+  "Icon before MIC in the mode line, a hollow triangle by default.
+MIC shows while `earwig-listen-mode' listens for the wake word.  Its
+color is that of `earwig-mode-line-listening'."
+  :type 'string)
+
 (defface earwig-mode-line-recording '((t :inherit error))
   "Face for REC in the mode line, while dictation records.
 Also for `earwig-recording-icon' before provisional text.")
@@ -296,6 +302,9 @@ that of provisional text for a command given while dictating, unless
 
 (defface earwig-mode-line-transcribing '((t :inherit warning))
   "Face for STT in the mode line, while the last of a recording is transcribed.")
+
+(defface earwig-mode-line-listening '((t :inherit shadow))
+  "Face for MIC in the mode line, while `earwig-listen-mode' listens.")
 
 (defvar earwig--mode 'dictate
   "What the current recording is for: `dictate' or `command'.")
@@ -399,6 +408,8 @@ Otherwise nil, so \\[keyboard-quit] does what it always does."
 From when its recorder stops, before its sentinel has run too."
   (and earwig--record-file (not (process-live-p earwig--record-process))))
 
+(defvar earwig-pincer--ready)
+
 (defvar earwig--phase nil
   "What the mode line shows: `recording', `transcribing' or nil.")
 
@@ -414,22 +425,32 @@ until it has run.  The mode line shows CMD then, and REC again after.")
   "Return what the mode line shows for `earwig--phase'.
 REC only shows once audio is actually captured, not when the recorder
 starts.  CMD shows instead for a command, also one given while
-dictating, see `earwig--command-heard'."
-  (pcase earwig--phase
-    ('recording
-     (when earwig--audio-flowing
-       (if (or (eq earwig--mode 'command) earwig--command-heard)
-           (propertize (format " %s CMD " earwig-command-icon)
-                       'face 'earwig-mode-line-command)
-         (propertize (format " %s REC " earwig-recording-icon)
-                     'face 'earwig-mode-line-recording))))
-    ('transcribing
-     (propertize " … STT " 'face 'earwig-mode-line-transcribing))))
+dictating, see `earwig--command-heard'.  Otherwise MIC shows while
+`earwig-listen-mode' listens for the wake word, once Pincer is ready."
+  (or (pcase earwig--phase
+        ('recording
+         (when earwig--audio-flowing
+           (if (or (eq earwig--mode 'command) earwig--command-heard)
+               (propertize (format " %s CMD " earwig-command-icon)
+                           'face 'earwig-mode-line-command)
+             (propertize (format " %s REC " earwig-recording-icon)
+                         'face 'earwig-mode-line-recording))))
+        ('transcribing
+         (propertize " … STT " 'face 'earwig-mode-line-transcribing)))
+      (and (bound-and-true-p earwig-listen-mode)
+           (bound-and-true-p earwig-pincer--ready)
+           (propertize (format " %s MIC " earwig-listening-icon)
+                       'face 'earwig-mode-line-listening))))
 
 (defun earwig--show-phase (phase)
   "Show PHASE in the mode line: `recording', `transcribing', or nil for nothing."
   (setq earwig--phase phase)
-  (if phase
+  (earwig--update-mode-line))
+
+(defun earwig--update-mode-line ()
+  "Have Earwig's entry in `global-mode-string' while it has something to show.
+That's while `earwig--phase' is set, and all along `earwig-listen-mode'."
+  (if (or earwig--phase (bound-and-true-p earwig-listen-mode))
       (unless (member earwig--mode-line-entry global-mode-string)
         (setq global-mode-string
               (cons earwig--mode-line-entry

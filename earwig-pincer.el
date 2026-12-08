@@ -332,6 +332,8 @@ MARK is \"<\" for what Pincer wrote, \">\" for what Earwig sent it, and
       ("ready"
        (setq earwig-pincer--ready t
              earwig-pincer--vad (and (consp .vad) .vad))
+       ;; MIC
+       (earwig--update-mode-line)
        (when (bound-and-true-p earwig-listen-mode)
          (earwig-pincer--listening-message)))
       ("wake"
@@ -368,6 +370,7 @@ MARK is \"<\" for what Pincer wrote, \">\" for what Earwig sent it, and
             (sox (eq earwig-recorder 'auto)))
         (when listening
           (setq earwig-listen-mode nil))
+        (earwig--update-mode-line)
         (when sox
           (setq earwig-pincer--stopped t))
         (message "%sPincer stopped%s%s"
@@ -499,6 +502,8 @@ stops, unless it's the recorder."
           ;; Its body updates Pincer
           (earwig-mode 1))
         (earwig-pincer-update)
+        ;; MIC once Pincer is ready
+        (earwig--update-mode-line)
         (cond
          ((and earwig-listen-mode earwig-pincer--ready)
           (earwig-pincer--listening-message))
@@ -510,6 +515,7 @@ stops, unless it's the recorder."
           (message "Earwig listen mode off"))))
     (error
      (setq earwig-listen-mode nil)
+     (earwig--update-mode-line)
      (signal (car err) (cdr err)))))
 
 (defun earwig-pincer--listening-message ()

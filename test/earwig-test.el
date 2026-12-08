@@ -4270,6 +4270,37 @@ middle of speech."
        (earwig--stream-transcribed t "Zelda, banana." 100)
        (should (string-match-p "REC" (earwig--mode-line)))))))
 
+(ert-deftest earwig-test-mode-line-listening ()
+  "MIC shows in listen mode once Pincer is ready, and the entry stays all along."
+  (let ((earwig-listen-mode t)
+        (earwig-pincer--ready nil)
+        (earwig--phase nil)
+        (earwig--mode 'command)
+        (earwig--command-heard nil)
+        (earwig--audio-flowing nil)
+        (global-mode-string nil))
+    (earwig--show-phase nil)
+    (should (equal global-mode-string (list earwig--mode-line-entry)))
+    ;; Not while Pincer starts
+    (should-not (earwig--mode-line))
+    (setq earwig-pincer--ready t)
+    (should (equal (earwig--mode-line) " \u25b7 MIC "))
+    (should (eq (get-text-property 1 'face (earwig--mode-line)) 'earwig-mode-line-listening))
+    ;; Until audio flows
+    (earwig--show-phase 'recording)
+    (should (string-match-p "MIC" (earwig--mode-line)))
+    (setq earwig--audio-flowing t)
+    (should (string-match-p "CMD" (earwig--mode-line)))
+    (earwig--show-phase 'transcribing)
+    (should (string-match-p "STT" (earwig--mode-line)))
+    (earwig--show-phase nil)
+    (should (string-match-p "MIC" (earwig--mode-line)))
+    (should (equal global-mode-string (list earwig--mode-line-entry)))
+    ;; Gone with listen mode
+    (setq earwig-listen-mode nil)
+    (earwig--update-mode-line)
+    (should-not global-mode-string)))
+
 (ert-deftest earwig-test-stream-command-echo-area ()
   "A command given while dictating can show in the echo area instead."
   (with-temp-buffer
