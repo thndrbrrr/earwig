@@ -434,7 +434,7 @@ The manual lists the [source files](docs/manual.md#source-files), and [docs/road
 
 Many thanks to [Sacha Chua](https://sachachua.com), who has shared her Emacs knowledge with the community for many years, among them the speech recognition setup that got Earwig started.
 
-Also a big thank you to [Erik Präntare](https://github.com/ErikPrantare) of the [Emacslisten](https://emacslisten.org/) project for his work on [phony.el](https://github.com/ErikPrantare/phony.el), which provides the grammar that enables the many ways you can\ talk to Earwig.
+Also a big thank you to [Erik Präntare](https://github.com/ErikPrantare) of the [Emacslisten](https://emacslisten.org/) project for his work on [phony.el](https://github.com/ErikPrantare/phony.el), which provides the grammar that enables the many ways you can talk to Earwig.
 
 ## License
 
