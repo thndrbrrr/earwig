@@ -53,7 +53,7 @@ If you're upgrading:
 - **Commands one after another**, with or without "and then": "select last sentence format bold".
 - **Commands while dictating:** say "Zelda" and one or more commands, and carry on dictating.
 - **Corrections** that Earwig learns, so a word misheard once is right from then on.
-- **Commands of your own**, as [phony.el](https://github.com/ErikPrantare/phony.el) grammar rules.
+- **Commands of your own**, as [phony.el](https://github.com/ErikPrantare/phony.el) grammar rules, and more from other users in [earwig-contrib](https://github.com/thndrbrrr/earwig-contrib): timers and reminders, Org capture, Denote, web searches, Spotify and more.
 - **Local transcription** by [Orukeet](https://github.com/Oruk-AI/orukeet).
 
 ## Requirements
@@ -381,6 +381,18 @@ Voice commands, Earwig's and yours, are rules of a [phony.el](https://github.com
 ```
 
 Earwig has rules and helpers for commands like these, such as `earwig-number` for spoken numbers and `earwig-part` for targets like "this paragraph". The manual describes [all of them, with more examples](docs/manual.md#commands-of-your-own). Commands of your own used to be regexps in `earwig-extra-commands`, which is no longer used: rewrite them with `phony-defun`.
+
+### Commands from earwig-contrib
+
+[earwig-contrib](https://github.com/thndrbrrr/earwig-contrib) has commands that Earwig's users wrote, as phony.el rules, in files you load as you need them. Among them:
+
+- **Timers and reminders:** "timer 3 minutes", "alarm half past five", "remind me in 20 minutes to call John".
+- **Org capture** to a GTD inbox: "inbox call the dentist due Friday tagged phone", then tag, schedule, refile or discard it, and open the agenda.
+- **Notes with Denote:** "new note about TITLE", "find note NAME".
+- **Web:** "google QUERY", Gmail, and Google Calendar.
+- **Emacs:** toggle margins, new buffer, eval the buffer or region, Magit status.
+- **Dictation cleanup by an LLM:** "clean up last paragraph" rewrites dictated text in the background, with Claude Code or a program of your choice.
+- **macOS:** scroll the frontmost app, lock the screen, control Spotify, and capture the browser's page, a clipping or a screenshot to the inbox.
 
 ## Troubleshooting
 

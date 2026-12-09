@@ -37,6 +37,9 @@ Earwig is made for writing structured text, prose and notes in Org and Markdown 
   - [Corrections](#corrections)
 - [The speech server](#the-speech-server)
 - [Commands of your own](#commands-of-your-own)
+  - [Rules and helpers](#rules-and-helpers)
+  - [Examples](#examples)
+  - [Commands from earwig-contrib](#commands-from-earwig-contrib)
 - [Customization reference](#customization-reference)
 - [Troubleshooting](#troubleshooting)
 - [Source files](#source-files)
@@ -806,6 +809,10 @@ Helpers:
                :immediate-finish t))))
       (org-capture-string (concat (upcase (substring task 0 1)) (substring task 1)) "v"))))
 ```
+
+### Commands from earwig-contrib
+
+[earwig-contrib](https://github.com/thndrbrrr/earwig-contrib) has more commands, written by Earwig's users as phony.el rules like the ones above: timers and reminders, Org capture to a GTD inbox, Denote notes, web searches, cleanup of dictated text by an LLM, and on macOS Spotify and screenshots, among others. They aren't part of Earwig: each file is a group of commands you load if you want it. Its README lists them, and how to install them and contribute your own.
 
 ## Customization reference
 
