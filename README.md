@@ -19,6 +19,12 @@ This README covers installing, setting up and using Earwig. The [tutorial](docs/
 
 ## Demo
 
+v0.4.0, showing wake words and custom commands:
+
+https://github.com/user-attachments/assets/b0fcecfa-5b90-4fbc-a579-ea92fd0fa68e
+
+v0.2.0:
+
 https://github.com/user-attachments/assets/c98e9aa4-047d-4ef0-beb1-6defd6b9202d
 
 ## What's new in 0.4.0
