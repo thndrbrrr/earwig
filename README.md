@@ -8,7 +8,7 @@ Earwig supports push-to-talk, streaming transcription that shows words as you sa
 
 Say the wake word, "Zelda", and a command, or "Zelda, continue" to dictate, without touching a key. Or tap a key to talk and tap it again to stop, or use push-to-talk and hold the space bar down while you talk. Dictation is cleaned up and fitted to where it goes, and spoken commands edit text by a verb and a target: "select last two words", "replace Monday with Tuesday in this paragraph", "move the item with eggs under the heading with shopping".
 
-Earwig is made for writing structured text: notes, plans, drafts and documents, in Org and Markdown above all, where you dictate headings, lists and paragraphs, and edit by word, sentence, paragraph, item and section. It isn't made for writing code. Its targets are words and sentences, not expressions or identifiers, and while you can dictate into a code buffer, nothing there knows the code's syntax.
+Earwig is made for writing structured text: notes, plans, drafts and documents, in Org and Markdown above all, where you dictate headings, lists and paragraphs, and edit by word, sentence, paragraph, item and section.
 
 Earwig runs on macOS and Linux.
 
