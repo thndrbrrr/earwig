@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+### Changes to check
+
+- **A command given while dictating shows in the echo area**, as one given with a command key does, keeping the buffer for dictation: `earwig-provisional-command-display` is `echo-area` now. `(setopt earwig-provisional-command-display 'buffer)` shows it where the dictation goes, as before.
+
 ## 0.4.0
 
 Earwig is hands-free: with [Pincer](https://github.com/thndrbrrr/earwig-pincer), a helper program that listens for the wake word and records, "Zelda" and a command does what a key did. And it runs on Linux, and has a tutorial.
@@ -20,7 +26,6 @@ Earwig is hands-free: with [Pincer](https://github.com/thndrbrrr/earwig-pincer),
 - **"last sentence" from just before a period is the one before:** the cursor is still inside the sentence there, so in `One. Two|.` "continue last sentence", "delete last sentence" and "select last two sentences" start from `One.`. Right after the period, `Two.` is the last one, as before.
 - **The wake word is never dictated:** "Zelda" in dictation, even mid-sentence where Pincer didn't hear it, isn't inserted, nor what follows it: that's a command, run once the dictation before it is in, or "No voice command for …". "literal Zelda" dictates it.
 - **"rewrite" starts dictation** once it has run, unless it's going on, as "continue" does: "Zelda, rewrite last sentence" and keep talking.
-- **A command given while dictating shows in the echo area**, as one given with a command key does, keeping the buffer for dictation: `earwig-provisional-command-display` is `echo-area` now. `(setopt earwig-provisional-command-display 'buffer)` shows it where the dictation goes, as before.
 - **The end of a span is looked for from its start:** in "rewrite from other through the end of that sentence", "that sentence" is the one with "other" in it, not the one at the cursor. "from budget through the end of this paragraph" ends at the end of budget's paragraph.
 
 ### New
