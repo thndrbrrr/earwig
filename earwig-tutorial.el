@@ -47,10 +47,18 @@ Those in tutorial/ are copied; one that isn't there starts empty.  The
 first starts with point at its end, below the comment it starts with.")
 
 (defcustom earwig-tutorial-frame-parameters
-  '((name . "Earwig tutorial") (width . 170) (height . 50))
+  '((name . "Earwig tutorial"))
   "Parameters of the frame `earwig-tutorial' makes, as for `make-frame'.
-Wide enough for the guide and the buffer beside it."
+Unless they give its size and position, it's `earwig-tutorial-frame-scale'
+of the frame it's started from, centred over it."
   :type '(alist :key-type symbol :value-type sexp)
+  :group 'earwig)
+
+(defcustom earwig-tutorial-frame-scale 0.85
+  "The tutorial frame's size, a fraction of the frame it's started from.
+A little smaller, so the frame behind shows around it, and the tutorial
+is plainly a frame of its own."
+  :type 'number
   :group 'earwig)
 
 (defvar earwig-tutorial--frame nil
@@ -63,6 +71,22 @@ Wide enough for the guide and the buffer beside it."
   "The temporary directory of the tutorial's last run.")
 
 (defvar earwig-mode)
+
+(defun earwig-tutorial--frame-parameters ()
+  "The parameters of a new tutorial frame, sized and centred on this one."
+  (let* ((frame (selected-frame))
+         (scale earwig-tutorial-frame-scale)
+         (position (frame-position frame))
+         (margin (lambda (pixels) (round (* (- 1 scale) pixels 0.5)))))
+    ;; `make-frame' takes the first of a parameter, so the user's come first.
+    ;; Not fullscreen, which `default-frame-alist' may give, as it would
+    ;; override the size.
+    (append earwig-tutorial-frame-parameters
+            `((fullscreen . nil)
+              (width . ,(round (* scale (frame-width frame))))
+              (height . ,(round (* scale (frame-height frame))))
+              (left . ,(+ (car position) (funcall margin (frame-pixel-width frame))))
+              (top . ,(+ (cdr position) (funcall margin (frame-pixel-height frame))))))))
 
 (defun earwig-tutorial--clean-up ()
   "Kill the buffers of the tutorial's last run and delete its copies."
@@ -134,7 +158,7 @@ running this again starts over, killing the buffers of the last run."
     (setq earwig-tutorial--directory (make-temp-file "earwig-tutorial-" t))
     (let ((buffers (mapcar #'earwig-tutorial--visit earwig-tutorial-files)))
       (unless (or (frame-live-p earwig-tutorial--frame) noninteractive)
-        (setq earwig-tutorial--frame (make-frame earwig-tutorial-frame-parameters)))
+        (setq earwig-tutorial--frame (make-frame (earwig-tutorial--frame-parameters))))
       (when (frame-live-p earwig-tutorial--frame)
         (select-frame-set-input-focus earwig-tutorial--frame))
       (delete-other-windows)
