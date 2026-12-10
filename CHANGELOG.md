@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+### Changes to check
+
+- **The tutorial opens in a smaller frame**, `earwig-tutorial-frame-scale` (0.85) of the frame it's started from and centred over it, so that one shows behind it. It used to be 170 columns by 50 lines, or maximized if `default-frame-alist` asks for fullscreen. `earwig-tutorial-frame-parameters` now gives only the frame's name; a `width`, `height`, `left` or `top` you add there still applies.
+
 ## 0.4.1
 
 ### Changes to check
