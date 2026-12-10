@@ -24,9 +24,10 @@
 ;;; Commentary:
 
 ;; Earwig parses what's said with phony.el, without `phony-mode' or a
-;; speech engine, and needs more of Phony than its public API has in
-;; 4.0.0.  This file is the only place Earwig uses Phony's private
-;; functions and variables, written against phony.el 4.0.0.
+;; speech engine, and needs more of Phony than its public API has, as
+;; of 4.2.0.  This file is the only place Earwig uses Phony's private
+;; functions and variables, written against phony.el 4.0.0 and checked
+;; against 4.2.0.
 ;;
 ;; Each function here stands for one proposed to Phony
 ;; (docs/roadmap/phony-grammar.md, "Upstream requests") and is named
@@ -39,7 +40,7 @@
 ;; when it's asked for and has changed since, and a few of Phony's
 ;; variables are bound around a parse.
 ;;
-;; What can't be done this way: Phony 4.0.0 builds a rule's parser
+;; What can't be done this way: Phony 4.2.0 builds a rule's parser
 ;; eagerly, so a rule can't refer to itself, and Earwig's targets
 ;; avoid it (earwig-grammar.el, "Targets").
 
@@ -122,8 +123,10 @@ PROCEDURE non-nil means it must be a procedure rule."
   "Run BODY, which parses, with Phony comparing words after NORMALIZER.
 NORMALIZER is a function from a string to a string, as `downcase'.
 Parse a grammar from `earwig--phony-grammar' always with the same one:
-Phony 4.0.0 keeps a dictionary's parser, which holds its words
-normalized, until the dictionary changes.
+Phony keeps a dictionary's parser, which holds its words normalized,
+until the dictionary changes, or (since 4.0.1) until
+`phony-experimental-set-parser-literal-normalizer' is called; binding
+the variable doesn't count as a change.
 
 Stands for binding `phony-literal-normalizer'."
   (declare (indent 1) (debug t))
