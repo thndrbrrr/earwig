@@ -53,7 +53,7 @@ The [README](../README.md) covers installing and setting up Earwig, and the [man
 
 - The mode line shows **● REC** while Earwig takes dictation and **▶ CMD** while it takes a command. In between, in hands-free mode, a grey **▷ MIC** says Earwig is listening for "Zelda".
 - While you talk, your words show in **grey**: that's provisional text, which settles into the buffer at the next pause, sometimes with a word or two changed now that Earwig has heard the whole sentence.
-- After "Zelda", the words turn **blue**: a command is coming. It runs at the pause after it, once it's complete.
+- After "Zelda", what you say shows in **blue** at the bottom of the frame, in the echo area: a command is coming. Your dictation stays in the buffer. The command runs at the pause after it, once it's complete.
 
 ### Without Pincer
 

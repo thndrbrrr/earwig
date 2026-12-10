@@ -42,7 +42,7 @@ With other values, adjust the times below. Use a scratch Org buffer with a few l
 ## 3. A command while dictating, without a pause
 
 9. Start dictating, and say in one breath: "This is a quick test zelda delete last word".
-   - While you speak, the grey dictation stays. A blue ▶ follows it once Pincer hears "Zelda".
+   - While you speak, the grey dictation stays in the buffer. A blue ▶ shows in the echo area once Pincer hears "Zelda".
    - "This is a quick test." goes in, then "test" is deleted.
    - No "Zelda", "sell the" or the like is left in the text.
    - In the log:

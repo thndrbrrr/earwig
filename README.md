@@ -214,7 +214,7 @@ Push-to-talk is off until you turn it on with `(setopt earwig-push-to-talk t)`. 
 | Voice command           | Tap Cmd-f, say the command, pause (or tap Cmd-f again)                | Editing, moving around, running commands    |
 | Correction              | Put point after a misheard word and press Cmd-e                       | Fixing a mishearing for good                |
 
-- **Text appears as you talk**, grey until a pause, then final. A command said after "Zelda" shows in blue and runs at the pause after it, once it's complete.
+- **Text appears as you talk**, grey until a pause, then final. A command said after "Zelda" shows in blue in the echo area and runs at the pause after it, once it's complete.
 - **Dictation follows point:** click somewhere else, or say "Zelda, go before moonbase", and what you say next goes there.
 - **A voice command runs when you pause.** Recording stops after 1.5 seconds of silence once what you said is a complete command (`earwig-command-pause`), or after 3 seconds if it isn't one yet (`earwig-unfinished-command-pause`). Tap Cmd-f again to run it sooner. To stop commands only with the key, set `(setopt earwig-command-key-stops-at-pause nil)`.
 - **Several commands in a row:** "select last sentence format bold", or with "and then" between them. End with "never mind" or "cancel" and nothing runs.
@@ -352,7 +352,7 @@ All options are in `M-x customize-group RET earwig RET`. These are the ones most
 | `earwig-command-pause`                                         | 1.5                         | Seconds of silence after a complete voice command before it runs     |
 | `earwig-unfinished-command-pause`                              | 3                           | Seconds of silence that end a command that isn't complete yet        |
 | `earwig-command-key-stops-at-pause`                            | t                           | A command started with a key stops at the pause after it; nil to stop it with its key |
-| `earwig-provisional-command-display`                           | `buffer`                    | Show a command said while dictating in the buffer, or in the `echo-area` |
+| `earwig-provisional-command-display`                           | `echo-area`                 | Show a command said while dictating in the echo area, or in the `buffer` |
 | `earwig-flash`                                                 | t                           | Flash the text a command put in, moved, wrapped or changed           |
 | `earwig-dictation-structure`                                   | t                           | "new heading" and "new item" in dictation                            |
 | `earwig-corrections`                                           | nil                         | Your own "wrong => right" corrections                                |

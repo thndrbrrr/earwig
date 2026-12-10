@@ -304,14 +304,13 @@ this sets no color, the text has that of CMD in the mode line,
 `earwig-mode-line-command' (blue by default)."
   :group 'earwig-stream)
 
-(defcustom earwig-provisional-command-display 'buffer
+(defcustom earwig-provisional-command-display 'echo-area
   "Where provisional text of a command given while dictating shows.
-`buffer' where the dictation goes, as provisional text of dictation
-does; `echo-area' in the echo area, below the minibuffer prompt's
-place, as a command given with a command key does, leaving the
-dictation in the buffer as it is.  See `earwig-wake-word-commands'."
-  :type '(choice (const :tag "In the buffer" buffer)
-                 (const :tag "In the echo area" echo-area))
+`echo-area' in the echo area, as a command given with a command key
+does, leaving the dictation in the buffer as it is; `buffer' where the
+dictation goes, as provisional text of dictation does.  See `earwig-wake-word-commands'."
+  :type '(choice (const :tag "In the echo area" echo-area)
+                 (const :tag "In the buffer" buffer))
   :group 'earwig-stream)
 
 (defcustom earwig-provisional-icons t

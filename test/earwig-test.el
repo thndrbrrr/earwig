@@ -3931,6 +3931,7 @@ and functions run later in `earwig-test-later'."
             (earwig-unfinished-command-pause 2.0)
             (earwig-dictation-pause 0.6)
             (earwig-wake-word-keeps-provisional-text t)
+            (earwig-provisional-command-display 'buffer)
             (earwig-wake-words '("hey jarvis")))
         ;; Dictation, a pause of 0.3 s, and the wake word: heard at frame 95
         (earwig-test-say '(20 . 20) '(40 . 3000))
@@ -3973,6 +3974,7 @@ middle of speech."
     (earwig-test-stream-audio
       (let ((earwig-command-pause 0.6)
             (earwig-wake-words '("hey jarvis"))
+            (earwig-provisional-command-display 'buffer)
             (earwig-recording-icon "D")
             (earwig-command-icon "C"))
         (earwig-test-say '(20 . 20) '(40 . 3000) '(3 . 30) '(25 . 3000))
@@ -4229,7 +4231,8 @@ middle of speech."
   (with-temp-buffer
     (set-window-buffer nil (current-buffer))
     (earwig-test-streaming
-     (let ((earwig-wake-word-commands t))
+     (let ((earwig-wake-word-commands t)
+           (earwig-provisional-command-display 'buffer))
        ;; The segment at 0 is still being transcribed as the next one shows
        (setq earwig--stream-segment-start 100)
        (earwig--stream-show-provisional "Zelda." 100 200)
@@ -4302,12 +4305,11 @@ middle of speech."
     (should-not global-mode-string)))
 
 (ert-deftest earwig-test-stream-command-echo-area ()
-  "A command given while dictating can show in the echo area instead."
+  "A command given while dictating shows in the echo area by default."
   (with-temp-buffer
     (set-window-buffer nil (current-buffer))
     (earwig-test-streaming
      (let ((earwig-wake-word-commands t)
-           (earwig-provisional-command-display 'echo-area)
            (earwig-command-icon "C")
            (earwig-recording-icon "D"))
        (setq earwig--stream-segment-start 0)
@@ -4330,6 +4332,7 @@ middle of speech."
     (insert "Hello.")
     (earwig-test-streaming
      (let ((earwig-wake-word-commands t)
+           (earwig-provisional-command-display 'buffer)
            (earwig-recording-icon "D")
            (earwig-command-icon "C")
            (earwig-provisional-chain-mark "->"))
@@ -4827,6 +4830,7 @@ speech, still shows, before the command's mark."
         (let ((earwig--stream-process proc)
               (earwig-vad-min-score 0.5)
               (earwig-wake-words '("zelda"))
+              (earwig-provisional-command-display 'buffer)
               (earwig-command-pause 0.6)
               (earwig-recording-icon "D")
               (earwig-command-icon "C"))
